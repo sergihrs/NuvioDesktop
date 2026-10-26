@@ -565,9 +565,15 @@ void releaseSnapshots(Player *player) {
 // this mode needs WebKit's non-composited mode. WebKit treats any value other
 // than "0" as "disabled". NUVIO_OVERLAY_SNAPSHOT=1 keeps the old per-frame
 // snapshot pipeline (escape hatch / comparison).
+// WebKitGTK 2.54 dropped that UI-process backing store: its non-composited
+// mode now shares buffers like the accelerated one, and gtk_widget_draw paints
+// nothing while the page is updating (measured on 2.54.1: the controls
+// vanished from every frame drawn during a progress update or an animation).
+// Snapshots there.
 bool overlayUsesBackingStore() {
     const char *forced = getenv("NUVIO_OVERLAY_SNAPSHOT");
     if (forced && *forced && strcmp(forced, "0") != 0) return false;
+    if (webkit_get_major_version() > 2 || webkit_get_minor_version() >= 54) return false;
     const char *noCompositing = getenv("WEBKIT_DISABLE_COMPOSITING_MODE");
     return noCompositing && *noCompositing && strcmp(noCompositing, "0") != 0;
 }
