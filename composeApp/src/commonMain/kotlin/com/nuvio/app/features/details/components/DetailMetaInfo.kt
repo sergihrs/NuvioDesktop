@@ -135,6 +135,7 @@ fun DetailMetaInfo(
                         )
                     }
                 }
+                MovieDownloadedBadge(metaId = meta.id)
             }
         }
 

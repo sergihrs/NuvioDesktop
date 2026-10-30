@@ -480,5 +480,6 @@ private fun DesktopHeroMetaRow(meta: MetaDetails, showOverallRatings: Boolean) {
                 )
             }
         }
+        MovieDownloadedBadge(metaId = meta.id)
     }
 }
