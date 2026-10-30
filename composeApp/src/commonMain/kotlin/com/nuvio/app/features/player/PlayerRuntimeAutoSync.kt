@@ -102,13 +102,22 @@ internal fun PlayerScreenRuntime.BindAutoSyncRuntimeEffects() {
     }
 }
 
+/** The addon matched it by the video hash: it is timed for this file, AutoSync has nothing to do. */
+private fun PlayerScreenRuntime.isVideoHashMatchUrl(url: String): Boolean =
+    addonSubtitles.any { it.url == url && it.isVideoHashMatch }
+
 /** The user picked an addon subtitle: let AutoSync check it without replacing their choice. */
 internal fun PlayerScreenRuntime.attachSelectedAddonSubtitleWithAutoSync(url: String) {
     subtitleAutoSyncState = SubtitleAutoSyncUiState()
-    playerController?.setSubtitleUriWithSelectedAutoSync(url)
+    if (isVideoHashMatchUrl(url)) {
+        playerController?.setSubtitleUri(url)
+    } else {
+        playerController?.setSubtitleUriWithSelectedAutoSync(url)
+    }
 }
 
 internal fun PlayerScreenRuntime.maybeAutoSyncRestoredSubtitleAtStart(url: String): Boolean {
+    if (isVideoHashMatchUrl(url)) return false
     val controller = playerController ?: return false
     if (controller !is AutoSyncPlayerController) return false
     if (!AutoSyncPreferencesRepository.claimStartupRun(hashCode(), activePlaybackIdentity)) {
@@ -121,7 +130,7 @@ internal fun PlayerScreenRuntime.maybeAutoSyncRestoredSubtitleAtStart(url: Strin
 internal fun PlayerScreenRuntime.maybeAutoSyncPreferredSubtitleAtStart(
     subtitle: AddonSubtitle,
 ): Boolean {
-    if (isUserExplicitSubtitleSelection) return false
+    if (isUserExplicitSubtitleSelection || subtitle.isVideoHashMatch) return false
     val preferredLanguage =
         normalizeLanguageCode(playerSettingsUiState.preferredSubtitleLanguage) ?: return false
     if (
