@@ -291,14 +291,7 @@ internal class NativePlayerController(
                 if (!releaseRequested && pendingSource === pending) pending.onError(error.message)
                 return
             }
-        val resolvedSource = if (pending.sourceUrl.startsWith("file:", ignoreCase = true)) {
-            runCatching { java.io.File(java.net.URI(pending.sourceUrl)).absolutePath }.getOrElse {
-                val stripped = pending.sourceUrl.replaceFirst(Regex("^file:/{1,3}", RegexOption.IGNORE_CASE), "")
-                runCatching { java.net.URLDecoder.decode(stripped, "UTF-8") }.getOrDefault(stripped)
-            }
-        } else {
-            pending.sourceUrl
-        }
+        val resolvedSource = pending.sourceUrl.toMpvSource()
 
         // Native create blocks until the player's own UI thread finishes initialising, and that
         // thread creates child windows of the AWT host, which needs the EDT to keep pumping
@@ -1060,7 +1053,7 @@ internal class NativePlayerController(
         log.d { "setSubtitleUri ${url.toPlaybackLogKey()} handle=$handle" }
         handle.takeIf { it != 0L }?.let { current ->
             NativePlayerBridge.clearExternalSubtitles(current)
-            NativePlayerBridge.addSubtitleUrl(current, url)
+            NativePlayerBridge.addSubtitleUrl(current, url.toMpvSource())
         }
     }
 
@@ -1186,6 +1179,15 @@ internal fun List<NativeMpvTrack>.toBuiltInSubtitleTracks(): List<SubtitleTrack>
             ),
         )
     }
+
+// mpv takes local files as paths; it cannot open Java's single-slash file:/ URIs.
+internal fun String.toMpvSource(): String {
+    if (!startsWith("file:", ignoreCase = true)) return this
+    return runCatching { java.io.File(java.net.URI(this)).absolutePath }.getOrElse {
+        val stripped = replaceFirst(Regex("^file:/{1,3}", RegexOption.IGNORE_CASE), "")
+        runCatching { java.net.URLDecoder.decode(stripped, "UTF-8") }.getOrDefault(stripped)
+    }
+}
 
 private fun resolveTrackId(index: Int, tracks: List<NativeMpvTrack>): Int? =
     tracks.firstNotNullOfOrNull { track ->

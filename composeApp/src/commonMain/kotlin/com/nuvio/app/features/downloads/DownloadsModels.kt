@@ -43,6 +43,8 @@ data class DownloadItem(
     val sourceResponseHeaders: Map<String, String> = emptyMap(),
     val subtitleRequests: List<SubtitleAddonRequest> = emptyList(),
     val sourceSubtitles: List<StreamSubtitle> = emptyList(),
+    // Normalized codes of the subtitle languages to save; null saves every language.
+    val subtitleLanguages: List<String>? = null,
     val localFileUri: String? = null,
     val fileName: String,
     val status: DownloadStatus,

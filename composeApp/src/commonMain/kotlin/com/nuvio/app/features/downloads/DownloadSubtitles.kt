@@ -2,7 +2,9 @@ package com.nuvio.app.features.downloads
 
 import com.nuvio.app.features.addons.httpGetTextWithHeaders
 import com.nuvio.app.features.player.PlayerSubtitleCueParser
+import com.nuvio.app.features.player.SubtitleAddonRequest
 import com.nuvio.app.features.player.loadAddonSubtitles
+import com.nuvio.app.features.player.normalizeLanguageCode
 import com.nuvio.app.features.streams.StreamSubtitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -26,13 +28,10 @@ internal object DownloadSubtitles {
         val saved = manifest.tracks.filter { storage.localFileUri(it.fileName) != null }.toMutableList()
         if (manifest.complete && saved.size == manifest.tracks.size) return@withContext
         var nextFileIndex = (saved.maxOfOrNull { it.fileName.substringBefore('.').toIntOrNull() ?: -1 } ?: -1) + 1
-        val addonSubtitles = loadAddonSubtitles(item.subtitleRequests).map {
-            StreamSubtitle(url = it.url, language = it.language, name = it.display)
-        }
-        val pending = (item.sourceSubtitles + addonSubtitles)
-            .distinctBy { it.url }
+        val languages = item.subtitleLanguages
+        val pending = available(item.subtitleRequests, item.sourceSubtitles)
             .filter { subtitle ->
-                (subtitle.url.startsWith("https://", true) || subtitle.url.startsWith("http://", true)) &&
+                (languages == null || normalizeLanguageCode(subtitle.language) in languages) &&
                     saved.none { it.sourceUrl == subtitle.url }
             }
         for (batch in pending.chunked(4)) {
@@ -70,6 +69,19 @@ internal object DownloadSubtitles {
             storage.write("manifest.json", json.encodeToString(SubtitleManifest(complete = true, tracks = saved)))
         }
         Unit
+    }
+
+    /** The remote subtitles a download of this stream can save, from its addons and the stream itself. */
+    suspend fun available(
+        requests: List<SubtitleAddonRequest>,
+        sourceSubtitles: List<StreamSubtitle>,
+    ): List<StreamSubtitle> {
+        val addonSubtitles = loadAddonSubtitles(requests).map {
+            StreamSubtitle(url = it.url, language = it.language, name = it.display)
+        }
+        return (sourceSubtitles + addonSubtitles)
+            .distinctBy { it.url }
+            .filter { it.url.startsWith("https://", true) || it.url.startsWith("http://", true) }
     }
 
     fun localSubtitles(localVideoUri: String): List<StreamSubtitle> {

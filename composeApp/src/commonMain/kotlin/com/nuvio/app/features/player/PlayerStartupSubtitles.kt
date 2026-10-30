@@ -1,6 +1,7 @@
 package com.nuvio.app.features.player
 
 import com.nuvio.app.features.streams.StreamSubtitle
+import com.nuvio.app.isDesktop
 
 internal fun String.isLocalSubtitleUri(): Boolean {
     val trimmed = trim()
@@ -24,9 +25,16 @@ internal fun StreamSubtitle.toAddonSubtitle(): AddonSubtitle = AddonSubtitle(
 internal fun mergeStreamAndAddonSubtitles(
     addonSubtitles: List<AddonSubtitle>,
     streamSubtitles: List<StreamSubtitle>,
+    // Android and iOS load local files (a download's saved subtitles) as player tracks; the desktop player
+    // only shows them through the addon subtitle list.
+    includeLocalFiles: Boolean = isDesktop,
 ): List<AddonSubtitle> {
-    val remoteStreamSubtitles = streamSubtitles.filterNot { it.url.isLocalSubtitleUri() }
-    if (remoteStreamSubtitles.isEmpty()) return addonSubtitles
-    return (remoteStreamSubtitles.map { it.toAddonSubtitle() } + addonSubtitles)
+    val listedStreamSubtitles = if (includeLocalFiles) {
+        streamSubtitles
+    } else {
+        streamSubtitles.filterNot { it.url.isLocalSubtitleUri() }
+    }
+    if (listedStreamSubtitles.isEmpty()) return addonSubtitles
+    return (listedStreamSubtitles.map { it.toAddonSubtitle() } + addonSubtitles)
         .distinctBy { "${it.id}|${it.url}" }
 }

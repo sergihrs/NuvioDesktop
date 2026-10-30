@@ -126,6 +126,7 @@ object DownloadsRepository {
         episodeTitle: String?,
         episodeThumbnail: String?,
         stream: StreamItem,
+        subtitleLanguages: List<String>? = null,
     ): DownloadEnqueueResult {
         ensureLoaded()
 
@@ -194,6 +195,7 @@ object DownloadsRepository {
                 videoParams = stream.behaviorHints.toSubtitleVideoParams(),
             ),
             sourceSubtitles = stream.externalSubtitles,
+            subtitleLanguages = subtitleLanguages,
             localFileUri = null,
             fileName = fileName,
             status = DownloadStatus.Downloading,

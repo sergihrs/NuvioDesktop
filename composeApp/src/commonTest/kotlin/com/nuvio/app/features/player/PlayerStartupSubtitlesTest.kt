@@ -42,11 +42,32 @@ class PlayerStartupSubtitlesTest {
                     name = "Downloaded",
                 ),
             ),
+            includeLocalFiles = false,
         )
 
         assertEquals(
             listOf("https://stream.example/en.srt", "https://addon.example/en.srt"),
             merged.map { it.url },
+        )
+    }
+
+    @Test
+    fun localStreamSidecarsJoinTheAddonPoolWhenThePlayerCannotLoadThem() {
+        val merged = mergeStreamAndAddonSubtitles(
+            addonSubtitles = emptyList(),
+            streamSubtitles = listOf(
+                StreamSubtitle(
+                    url = "file:///downloads/Movie.mkv.subtitles/0.srt",
+                    language = "en",
+                    name = "OpenSubtitles English",
+                ),
+            ),
+            includeLocalFiles = true,
+        )
+
+        assertEquals(
+            listOf("file:///downloads/Movie.mkv.subtitles/0.srt" to "en"),
+            merged.map { it.url to it.language },
         )
     }
 }

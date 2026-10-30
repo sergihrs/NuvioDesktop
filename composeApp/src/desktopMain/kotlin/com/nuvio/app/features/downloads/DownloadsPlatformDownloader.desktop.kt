@@ -49,6 +49,7 @@ internal actual object DownloadsPlatformDownloader {
             val tempFile = File(downloadsDir, "${request.destinationFileName}.part")
 
             try {
+                DownloadSubtitles.prepare(request.item, destination.toURI().toString())
                 var resumeFromBytes = tempFile.takeIf { it.exists() }?.length()?.coerceAtLeast(0L) ?: 0L
                 var attemptedRangeRequest = resumeFromBytes > 0L
                 var response = sendDownloadRequest(request, if (attemptedRangeRequest) resumeFromBytes else null)
@@ -123,6 +124,7 @@ internal actual object DownloadsPlatformDownloader {
     }
 
     actual fun removePartialFile(destinationFileName: String): Boolean {
+        DownloadSubtitleStorage(File(downloadsDir, destinationFileName).toURI().toString()).remove()
         val tempFile = File(downloadsDir, "$destinationFileName.part")
         if (!tempFile.exists()) return true
         return runCatching { tempFile.delete() }.getOrDefault(false)
