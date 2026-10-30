@@ -91,6 +91,30 @@ class PlayerSubtitleLanguageSwitchTest {
     }
 
     @Test
+    fun fromEnglishAnAddonSubtitleInTheSpokenLanguageIsLoaded() {
+        // The user's release: German only as a forced built-in track, full German from the addon.
+        val controller = RecordingController(
+            subtitleTracks = listOf(
+                SubtitleTrack(index = 0, id = "1", label = "Forced", language = "ger", isForced = true),
+                SubtitleTrack(index = 1, id = "2", label = "English", language = "eng"),
+            ),
+        )
+        val runtime = runtime(controller).apply {
+            addonSubtitles = listOf(addon("https://subs.example/de.srt", "ger"))
+            refreshTracks()
+            selectedSubtitleIndex = 1
+        }
+        controller.calls.clear()
+
+        runtime.switchSubtitleLanguage()
+
+        assertEquals(listOf("uri https://subs.example/de.srt"), controller.calls)
+        assertEquals("https://subs.example/de.srt", runtime.selectedAddonSubtitleId)
+        assertTrue(runtime.isShownByLanguageSwitch("https://subs.example/de.srt"))
+        assertNotified(runtime, "German · Test")
+    }
+
+    @Test
     fun aPickInBetweenStartsANewSwitch() {
         val controller = RecordingController(
             subtitleTracks = listOf(

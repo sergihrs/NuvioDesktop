@@ -123,21 +123,38 @@ internal fun PlayerScreenRuntime.switchSubtitleLanguage() {
         previous = shown,
         previousDelayMs = subtitleDelayMs,
     )
-    showSubtitleChoice(target)
-    // Built-in and hash-matched subtitles are timed for this file; others start without a delay too.
+    // Built-in and hash-matched subtitles are timed for this file; any other one starts without a
+    // delay and AutoSync (when on) lines it up with a built-in track of any language.
+    showSubtitleChoice(target, autoSync = true)
     applyStartingSubtitleDelayMs(0)
     announceSubtitleChoice(target)
 }
 
-private fun PlayerScreenRuntime.showSubtitleChoice(choice: SubtitleChoice) {
+/** True while [subtitleUrl] is the subtitle a language switch put up. */
+internal fun PlayerScreenRuntime.isShownByLanguageSwitch(subtitleUrl: String): Boolean {
+    val shown = subtitleLanguageSwitch?.shown as? SubtitleChoice.Addon ?: return false
+    return addonSubtitles.findSelectedAddon(shown.selectionKey)?.url == subtitleUrl
+}
+
+private fun PlayerScreenRuntime.showSubtitleChoice(choice: SubtitleChoice, autoSync: Boolean = false) {
     isUserExplicitSubtitleSelection = true
     preferredSubtitleSelectionApplied = true
     when (choice) {
         SubtitleChoice.Off -> hideSubtitles()
         is SubtitleChoice.BuiltIn -> showBuiltInSubtitleTrack(choice.index)
-        is SubtitleChoice.Addon -> addonSubtitles.findSelectedAddon(choice.selectionKey)
-            ?.let { showAddonSubtitle(it.selectionKey, it.url) }
-            ?: hideSubtitles()
+        is SubtitleChoice.Addon -> {
+            val subtitle = addonSubtitles.findSelectedAddon(choice.selectionKey) ?: return hideSubtitles()
+            if (autoSync && !subtitle.isVideoHashMatch) {
+                // Like a pick in the panel: AutoSync loads it and syncs it when that setting is on.
+                selectedAddonSubtitleId = subtitle.selectionKey
+                selectedSubtitleIndex = -1
+                useCustomSubtitles = true
+                attachSelectedAddonSubtitleWithAutoSync(subtitle.url)
+                syncSubtitleTrackSelection(-1)
+            } else {
+                showAddonSubtitle(subtitle.selectionKey, subtitle.url)
+            }
+        }
     }
 }
 
