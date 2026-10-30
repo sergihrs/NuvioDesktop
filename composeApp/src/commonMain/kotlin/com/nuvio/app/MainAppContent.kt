@@ -575,7 +575,11 @@ internal fun MainAppContent(
 
         when (condition) {
             NetworkCondition.NoInternet -> {
-                NuvioToastController.show(getString(Res.string.network_no_internet_connection))
+                // Home's offline page says so already.
+                val homeVisible = navController.currentRoute is TabsRoute && selectedTab == AppScreenTab.Home
+                if (!homeVisible) {
+                    NuvioToastController.show(getString(Res.string.network_no_internet_connection))
+                }
             }
 
             NetworkCondition.ServersUnreachable -> {
