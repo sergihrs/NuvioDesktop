@@ -78,10 +78,8 @@ internal actual object DownloadsPlatformDownloader {
         return runCatching { file.delete() }.getOrDefault(false)
     }
 
-    actual fun removePartialFile(destinationFileName: String): Boolean {
-        val scheduler = downloadScheduler ?: return false
-        scheduler.remove(destinationFileName)
-        return true
+    actual fun removePartialFile(item: DownloadItem, keepTorrentState: Boolean) {
+        downloadScheduler?.remove(item.fileName)
     }
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {

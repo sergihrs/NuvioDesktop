@@ -39,6 +39,13 @@ internal object P2pDownloadEngine {
     private val slot = Mutex()
     private val httpClient: HttpClient = HttpClient.newHttpClient()
 
+    private val stateDirectory = DesktopStorage.rootDir.resolve("nuvio-engine/download-state").toFile()
+    private val cacheDirectory = DesktopStorage.cacheDir.resolve("nuvio-engine-downloads").toFile()
+
+    // The torrent being downloaded; [discard] deletes under this lock, so it never pulls files from under the engine.
+    private val torrentFilesLock = Any()
+    private var runningTorrent: String? = null
+
     @Volatile
     private var engine: NuvioEngine? = null
 
@@ -50,17 +57,18 @@ internal object P2pDownloadEngine {
 
     /**
      * Downloads the torrent file to [target] and returns its size. [onProgress] reports verified bytes.
-     * An interrupted download keeps the engine's state and pieces, so a resume continues where it was.
+     * An interrupted download keeps the engine's state and pieces, so a resume continues where it was;
+     * [discard] drops them.
      */
     suspend fun download(
         request: P2pStreamRequest,
         target: File,
         onProgress: (verifiedBytes: Long, totalBytes: Long?) -> Unit,
     ): Long = slot.withLock {
-        val cacheDirectory = DesktopStorage.cacheDir.resolve("nuvio-engine-downloads").toFile()
-        val activeEngine = createEngine(cacheDirectory).also { engine = it }
+        val activeEngine = createEngine().also { engine = it }
         var finished = false
         try {
+            synchronized(torrentFilesLock) { runningTorrent = canonicalP2pInfoHash(request.infoHash) }
             val magnetUri = buildP2pMagnetUri(
                 request.infoHash,
                 (P2pStreamingEngine.DEFAULT_TRACKERS + request.trackers).distinct(),
@@ -94,13 +102,26 @@ internal object P2pDownloadEngine {
                 } catch (error: Exception) {
                     log.w(error) { "Error shutting down the download engine" }
                 }
+                synchronized(torrentFilesLock) { runningTorrent = null }
             }
         }
     }
 
-    private fun createEngine(cacheDirectory: File): NuvioEngine {
+    /**
+     * Deletes the resume state and pieces an interrupted download of the torrent left, unless the torrent is being
+     * downloaded again.
+     */
+    fun discard(infoHash: String) {
+        val hash = canonicalP2pInfoHash(infoHash)
+        synchronized(torrentFilesLock) {
+            if (hash == runningTorrent) return
+            File(stateDirectory, "nuvio-engine-state/resume/$hash.resume").delete()
+            File(cacheDirectory, "payload/$hash").deleteRecursively()
+        }
+    }
+
+    private fun createEngine(): NuvioEngine {
         P2pSettingsRepository.ensureLoaded()
-        val stateDirectory = DesktopStorage.rootDir.resolve("nuvio-engine/download-state").toFile()
         check(stateDirectory.mkdirs() || stateDirectory.isDirectory) {
             "Could not create the download engine state directory"
         }

@@ -27,7 +27,12 @@ internal expect object DownloadsPlatformDownloader {
 
     fun removeFile(localFileUri: String?): Boolean
 
-    fun removePartialFile(destinationFileName: String): Boolean
+    /**
+     * Removes what [item]'s transfer keeps besides a finished file: the partial file, subtitles and, unless
+     * [keepTorrentState] as another download shares its torrent, the torrent's resume state. A task of it that was
+     * just cancelled may still be stopping; nothing of it is left once it has.
+     */
+    fun removePartialFile(item: DownloadItem, keepTorrentState: Boolean)
 
     fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String?
 

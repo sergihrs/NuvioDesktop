@@ -335,15 +335,19 @@ object DownloadsRepository {
     }
 
     private fun startDownload(item: DownloadItem, attempt: Int = 1) {
-        val request = DownloadPlatformRequest(item)
+        val task = DownloadTask()
+        activeHandles[item.id] = task
 
-        val handle = DownloadsPlatformDownloader.start(
-            request = request,
+        // A paused, deleted or restarted task can still report back once it has stopped: only the current one counts.
+        fun ifCurrent(action: () -> Unit) {
+            if (activeHandles[item.id] === task) action()
+        }
+
+        task.handle = DownloadsPlatformDownloader.start(
+            request = DownloadPlatformRequest(item),
             onProgress = { downloadedBytes, totalBytes ->
-                mutateItem(item.id) { current ->
-                    if (current.status != DownloadStatus.Downloading) {
-                        current
-                    } else {
+                ifCurrent {
+                    mutateItem(item.id) { current ->
                         current.copy(
                             downloadedBytes = downloadedBytes.coerceAtLeast(0L),
                             totalBytes = totalBytes?.takeIf { it > 0L },
@@ -354,35 +358,34 @@ object DownloadsRepository {
                 }
             },
             onSuccess = { localFileUri, totalBytes ->
-                activeHandles.remove(item.id)
-                mutateItem(item.id) { current ->
-                    if (current.status != DownloadStatus.Downloading) return@mutateItem current
-                    current.copy(
-                        status = DownloadStatus.Completed,
-                        localFileUri = localFileUri,
-                        downloadedBytes = if (totalBytes != null && totalBytes > 0L) {
-                            totalBytes
-                        } else {
-                            current.downloadedBytes
-                        },
-                        totalBytes = totalBytes?.takeIf { it > 0L } ?: current.totalBytes,
-                        errorMessage = null,
-                        updatedAtEpochMs = DownloadsClock.nowEpochMs(),
-                    )
+                ifCurrent {
+                    activeHandles.remove(item.id)
+                    mutateItem(item.id) { current ->
+                        current.copy(
+                            status = DownloadStatus.Completed,
+                            localFileUri = localFileUri,
+                            downloadedBytes = if (totalBytes != null && totalBytes > 0L) {
+                                totalBytes
+                            } else {
+                                current.downloadedBytes
+                            },
+                            totalBytes = totalBytes?.takeIf { it > 0L } ?: current.totalBytes,
+                            errorMessage = null,
+                            updatedAtEpochMs = DownloadsClock.nowEpochMs(),
+                        )
+                    }
+                    _uiState.value.items.firstOrNull { it.id == item.id }?.let(::describe)
                 }
-                _uiState.value.items.firstOrNull { it.id == item.id }?.let(::describe)
             },
-            onFailure = onFailure@ { message ->
-                activeHandles.remove(item.id)
-                val current = _uiState.value.items.firstOrNull { it.id == item.id }
-                if (current?.status == DownloadStatus.Downloading && attempt < MaxDownloadAttempts) {
-                    startDownload(current, attempt + 1)
-                    return@onFailure
-                }
-                mutateItem(item.id) { current ->
-                    if (current.status != DownloadStatus.Downloading) {
-                        current
-                    } else {
+            onFailure = { message ->
+                ifCurrent {
+                    activeHandles.remove(item.id)
+                    val current = _uiState.value.items.firstOrNull { it.id == item.id }
+                    if (current != null && attempt < MaxDownloadAttempts) {
+                        startDownload(current, attempt + 1)
+                        return@ifCurrent
+                    }
+                    mutateItem(item.id) { current ->
                         current.copy(
                             status = DownloadStatus.Failed,
                             errorMessage = message.ifBlank { runBlocking { getString(Res.string.download_failed) } },
@@ -392,15 +395,14 @@ object DownloadsRepository {
                 }
             },
             onPaused = {
-                activeHandles.remove(item.id)
-                mutateItem(item.id) { current ->
-                    if (current.status != DownloadStatus.Downloading) return@mutateItem current
-                    current.copy(status = DownloadStatus.Paused, errorMessage = null)
+                ifCurrent {
+                    activeHandles.remove(item.id)
+                    mutateItem(item.id) { current ->
+                        current.copy(status = DownloadStatus.Paused, errorMessage = null)
+                    }
                 }
             },
         )
-
-        activeHandles[item.id] = handle
     }
 
     /**
@@ -443,8 +445,18 @@ object DownloadsRepository {
     private fun removeDownloadFiles(item: DownloadItem) {
         val localFileUri = playableLocalFileUri(item) ?: item.localFileUri
         DownloadsPlatformDownloader.removeFile(localFileUri)
-        DownloadsPlatformDownloader.removePartialFile(item.fileName)
+        DownloadsPlatformDownloader.removePartialFile(item, keepTorrentState = item.torrentNeededElsewhere())
         localFileUri?.let(DownloadArtwork::remove)
+    }
+
+    /** Whether another unfinished download, such as an episode of the same season pack, still needs its torrent. */
+    private fun DownloadItem.torrentNeededElsewhere(): Boolean {
+        val infoHash = torrentSource?.infoHash ?: return false
+        return _uiState.value.items.any { other ->
+            other.id != id &&
+                other.status != DownloadStatus.Completed &&
+                other.torrentSource?.infoHash.equals(infoHash, ignoreCase = true)
+        }
     }
 
     private fun mutateItem(downloadId: String, transform: (DownloadItem) -> DownloadItem) {
@@ -528,6 +540,15 @@ object DownloadsRepository {
                 localFileUri = localFileUri,
                 destinationFileName = fileName,
             ) != null
+}
+
+/** One run of a download; its platform handle is set once the run has started. */
+private class DownloadTask : DownloadsTaskHandle {
+    var handle: DownloadsTaskHandle? = null
+
+    override fun cancel() {
+        handle?.cancel()
+    }
 }
 
 @Serializable
