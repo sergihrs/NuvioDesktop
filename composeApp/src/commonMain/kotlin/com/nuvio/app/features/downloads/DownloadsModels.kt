@@ -87,11 +87,9 @@ data class DownloadItem(
 
     /** The episode still, else the title's backdrop or poster; null means a placeholder. */
     val rowImageUrl: String?
-        get() = artwork(listOf(episodeThumbnail, background, poster).firstOrNull { !it.isNullOrBlank() })
+        get() = listOf(episodeThumbnail, background, poster).firstOrNull { !it.isNullOrBlank() }
 
-    /** The local copy of one of the item's artwork URLs when there is one, else the URL. */
-    fun artwork(url: String?): String? = url?.let { localArtworkUri(it) ?: it }
-
+    /** The local copy of one of the item's artwork URLs, if it has one. */
     fun localArtworkUri(url: String): String? {
         val fileName = localArtwork[url] ?: return null
         return localFileUri?.let { DownloadArtwork.fileUri(it, fileName) }
@@ -155,7 +153,7 @@ internal fun List<DownloadItem>.groupedByTitle(): List<DownloadGroup> =
                 title = items.first().title,
                 poster = items.firstNotNullOfOrNull { item ->
                     listOf(item.poster, item.background).firstOrNull { !it.isNullOrBlank() }
-                }?.let { url -> items.firstNotNullOfOrNull { it.localArtworkUri(url) } ?: url },
+                },
                 items = items.sortedForSeriesDownloads(),
             )
         }

@@ -12,6 +12,7 @@ import coil3.request.CachePolicy
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
 import com.nuvio.app.core.poster.CustomPosterFallbackInterceptor
+import com.nuvio.app.features.downloads.DownloadArtworkInterceptor
 
 /**
  * Custom Application class that implements [SingletonImageLoader.Factory] to guarantee
@@ -28,6 +29,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
             .memoryCachePolicy(CachePolicy.ENABLED)
             .components {
                 add(CustomPosterFallbackInterceptor())
+                add(DownloadArtworkInterceptor())
                 add(SvgDecoder.Factory())
                 add(
                     KtorNetworkFetcherFactory(
