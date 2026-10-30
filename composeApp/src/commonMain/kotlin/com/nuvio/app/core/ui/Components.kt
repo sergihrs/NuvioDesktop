@@ -517,7 +517,7 @@ fun NuvioToastHost(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = statusBarTop + tokens.spacing.listGap)
+                .padding(top = statusBarTop + tokens.spacing.screenTop)
                 .padding(horizontal = tokens.spacing.screenHorizontal),
             contentAlignment = Alignment.TopCenter,
         ) {

@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nuvio.app.isDesktop
 
 object NuvioTokens {
     object Space {
@@ -430,7 +431,8 @@ internal fun defaultNuvioThemeTokens(
         ),
         spacing = NuvioSpacingTokens(
             screenHorizontal = NuvioTokens.Space.s16,
-            screenTop = NuvioTokens.Space.s10,
+            // Desktop: at least the side rail's inset to its first icon, as Settings already has.
+            screenTop = if (isDesktop) NuvioTokens.Space.s24 else NuvioTokens.Space.s10,
             screenBottom = NuvioTokens.Space.s18,
             sectionGap = NuvioTokens.Space.s24,
             listGap = NuvioTokens.Space.s12,
