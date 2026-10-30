@@ -1,11 +1,14 @@
 package com.nuvio.app.features.downloads
 
 import com.nuvio.app.core.storage.DesktopStorage
+import com.nuvio.app.features.p2p.P2pDownloadEngine
+import com.nuvio.app.features.p2p.P2pStreamRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.awt.Desktop
@@ -24,6 +27,8 @@ private val desktopDownloadHttpClient: HttpClient = HttpClient.newBuilder()
     .build()
 
 internal actual object DownloadsPlatformDownloader {
+    actual val supportsTorrentSources: Boolean = true
+
     private val downloadsDir: File
         get() = File(DesktopStorage.rootDir.resolve("downloads").also { it.createDirectories() }.toUri())
 
@@ -50,50 +55,11 @@ internal actual object DownloadsPlatformDownloader {
 
             try {
                 DownloadSubtitles.prepare(request.item, destination.toURI().toString())
-                var resumeFromBytes = tempFile.takeIf { it.exists() }?.length()?.coerceAtLeast(0L) ?: 0L
-                var attemptedRangeRequest = resumeFromBytes > 0L
-                var response = sendDownloadRequest(request, if (attemptedRangeRequest) resumeFromBytes else null)
-
-                if (attemptedRangeRequest && response.statusCode() == 416) {
-                    tempFile.delete()
-                    resumeFromBytes = 0L
-                    attemptedRangeRequest = false
-                    response = sendDownloadRequest(request, null)
-                }
-
-                if (response.statusCode() !in 200..299) {
-                    error("Download failed with HTTP ${response.statusCode()}")
-                }
-
-                val isPartialResume = attemptedRangeRequest && response.statusCode() == 206 && resumeFromBytes > 0L
-                val appendToTemp = isPartialResume
-                val startingBytes = if (appendToTemp) resumeFromBytes else 0L
-                if (!appendToTemp && tempFile.exists()) {
-                    tempFile.delete()
-                }
-
-                val totalBytes = resolveTotalBytes(
-                    startingBytes = startingBytes,
-                    isPartialResume = isPartialResume,
-                    contentRangeHeader = response.headers().firstValue("Content-Range").orElse(null),
-                    contentLength = response.headers().firstValue("Content-Length").orElse(null)?.toLongOrNull(),
-                )
-                var downloadedBytes = startingBytes
-                onProgress(downloadedBytes, totalBytes)
-
-                response.body().use { input ->
-                    FileOutputStream(tempFile, appendToTemp).use { output ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        while (true) {
-                            ensureActive()
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            downloadedBytes += read.toLong()
-                            onProgress(downloadedBytes, totalBytes)
-                        }
-                        output.flush()
-                    }
+                val torrent = request.item.torrentSource
+                val totalBytes = if (torrent != null) {
+                    P2pDownloadEngine.download(torrent.toStreamRequest(), tempFile, onProgress)
+                } else {
+                    downloadToTempFile(request, tempFile, onProgress)
                 }
 
                 if (destination.exists()) {
@@ -154,6 +120,59 @@ internal actual object DownloadsPlatformDownloader {
         return openDirectoryWithPlatformCommand(directory)
     }
 
+    private suspend fun downloadToTempFile(
+        request: DownloadPlatformRequest,
+        tempFile: File,
+        onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    ): Long? {
+        var resumeFromBytes = tempFile.takeIf { it.exists() }?.length()?.coerceAtLeast(0L) ?: 0L
+        var attemptedRangeRequest = resumeFromBytes > 0L
+        var response = sendDownloadRequest(request, if (attemptedRangeRequest) resumeFromBytes else null)
+
+        if (attemptedRangeRequest && response.statusCode() == 416) {
+            tempFile.delete()
+            resumeFromBytes = 0L
+            attemptedRangeRequest = false
+            response = sendDownloadRequest(request, null)
+        }
+
+        if (response.statusCode() !in 200..299) {
+            error("Download failed with HTTP ${response.statusCode()}")
+        }
+
+        val isPartialResume = attemptedRangeRequest && response.statusCode() == 206 && resumeFromBytes > 0L
+        val appendToTemp = isPartialResume
+        val startingBytes = if (appendToTemp) resumeFromBytes else 0L
+        if (!appendToTemp && tempFile.exists()) {
+            tempFile.delete()
+        }
+
+        val totalBytes = resolveTotalBytes(
+            startingBytes = startingBytes,
+            isPartialResume = isPartialResume,
+            contentRangeHeader = response.headers().firstValue("Content-Range").orElse(null),
+            contentLength = response.headers().firstValue("Content-Length").orElse(null)?.toLongOrNull(),
+        )
+        var downloadedBytes = startingBytes
+        onProgress(downloadedBytes, totalBytes)
+
+        response.body().use { input ->
+            FileOutputStream(tempFile, appendToTemp).use { output ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    output.write(buffer, 0, read)
+                    downloadedBytes += read.toLong()
+                    onProgress(downloadedBytes, totalBytes)
+                }
+                output.flush()
+            }
+        }
+        return totalBytes
+    }
+
     private fun sendDownloadRequest(
         request: DownloadPlatformRequest,
         rangeStart: Long?,
@@ -183,6 +202,14 @@ private fun openDirectoryWithPlatformCommand(directory: File): Boolean {
     }
     return runCatching { ProcessBuilder(command).start() }.isSuccess
 }
+
+private fun DownloadTorrentSource.toStreamRequest(): P2pStreamRequest =
+    P2pStreamRequest(
+        infoHash = infoHash,
+        fileIdx = fileIdx,
+        filename = filename,
+        trackers = trackers,
+    )
 
 private class DesktopDownloadsTaskHandle(
     private val job: Job,

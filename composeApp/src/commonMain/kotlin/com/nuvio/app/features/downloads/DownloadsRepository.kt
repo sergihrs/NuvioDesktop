@@ -1,5 +1,7 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.p2p.P2pSettingsRepository
+import com.nuvio.app.features.p2p.buildP2pMagnetUri
 import com.nuvio.app.features.player.addonSubtitleRequests
 import com.nuvio.app.features.player.toSubtitleVideoParams
 import com.nuvio.app.features.streams.StreamItem
@@ -130,12 +132,14 @@ object DownloadsRepository {
     ): DownloadEnqueueResult {
         ensureLoaded()
 
-        val sourceUrl = stream.playableDirectUrl
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
+        val torrentSource = stream.downloadTorrentSource()
+        val sourceUrl = torrentSource?.let { buildP2pMagnetUri(it.infoHash, it.trackers) }
+            ?: stream.playableDirectUrl
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
             ?: return DownloadEnqueueResult.MissingUrl
 
-        if (!sourceUrl.isSupportedDownloadUrl()) {
+        if (torrentSource == null && !sourceUrl.isSupportedDownloadUrl()) {
             return DownloadEnqueueResult.UnsupportedFormat
         }
 
@@ -164,7 +168,7 @@ object DownloadsRepository {
             episodeNumber = episodeNumber,
             episodeTitle = episodeTitle,
             fallbackTitle = stream.streamLabel,
-            sourceUrl = sourceUrl,
+            sourceUrl = torrentSource?.filename ?: sourceUrl,
             downloadId = downloadId,
         )
 
@@ -187,6 +191,7 @@ object DownloadsRepository {
             providerName = stream.addonName,
             providerAddonId = stream.addonId,
             sourceUrl = sourceUrl,
+            torrentSource = torrentSource,
             sourceHeaders = sanitizeRequestHeaders(stream.behaviorHints.proxyHeaders?.request),
             sourceResponseHeaders = sanitizeResponseHeaders(stream.behaviorHints.proxyHeaders?.response),
             subtitleRequests = addonSubtitleRequests(
@@ -482,6 +487,19 @@ private object DownloadsCodec {
                 items = items.toList(),
             ),
         )
+}
+
+/** A torrent-only stream the platform can download through the torrent engine, if the user enabled P2P. */
+private fun StreamItem.downloadTorrentSource(): DownloadTorrentSource? {
+    if (!DownloadsPlatformDownloader.supportsTorrentSources || !needsLocalDebridResolve) return null
+    P2pSettingsRepository.ensureLoaded()
+    if (!P2pSettingsRepository.uiState.value.p2pEnabled) return null
+    return DownloadTorrentSource(
+        infoHash = p2pInfoHash ?: return null,
+        fileIdx = p2pFileIdx,
+        filename = behaviorHints.filename,
+        trackers = p2pTrackers,
+    )
 }
 
 private fun sanitizeRequestHeaders(headers: Map<String, String>?): Map<String, String> =

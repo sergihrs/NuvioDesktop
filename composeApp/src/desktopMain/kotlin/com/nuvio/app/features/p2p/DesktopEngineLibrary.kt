@@ -2,10 +2,13 @@ package com.nuvio.app.features.p2p
 
 import com.nuvio.app.core.storage.DesktopCache
 import com.nuvio.app.features.player.desktop.DesktopHostOs
+import com.nuvio.engine.NuvioEngineRuntime
 import java.io.File
 import java.util.Locale
 
 internal object DesktopEngineLibrary {
+    val runtime: NuvioEngineRuntime by lazy { NuvioEngineRuntime.load(resolve()) }
+
     fun resolve(): File {
         val platform = DesktopHostOs.current
         requireSupportedArchitecture(platform)

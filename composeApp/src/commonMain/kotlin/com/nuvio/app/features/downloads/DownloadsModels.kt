@@ -39,6 +39,7 @@ data class DownloadItem(
     val providerName: String,
     val providerAddonId: String? = null,
     val sourceUrl: String,
+    val torrentSource: DownloadTorrentSource? = null,
     val sourceHeaders: Map<String, String> = emptyMap(),
     val sourceResponseHeaders: Map<String, String> = emptyMap(),
     val subtitleRequests: List<SubtitleAddonRequest> = emptyList(),
@@ -78,6 +79,15 @@ data class DownloadItem(
             "${parentMetaId.trim()}|movie"
         }
 }
+
+/** Where a torrent download's file comes from; its [DownloadItem.sourceUrl] is then a magnet link. */
+@Serializable
+data class DownloadTorrentSource(
+    val infoHash: String,
+    val fileIdx: Int? = null,
+    val filename: String? = null,
+    val trackers: List<String> = emptyList(),
+)
 
 data class DownloadsUiState(
     val items: List<DownloadItem> = emptyList(),

@@ -4,7 +4,6 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.core.i18n.localizedP2pUnknownTorrentError
 import com.nuvio.app.core.storage.DesktopStorage
 import com.nuvio.engine.NuvioEngine
-import com.nuvio.engine.NuvioEngineRuntime
 import com.nuvio.engine.NuvioEngineStats
 import com.nuvio.engine.NuvioEventType
 import com.nuvio.engine.NuvioStream
@@ -54,9 +53,6 @@ actual object P2pStreamingEngine {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleLock = Any()
     private val startMutex = Mutex()
-    private val runtime: NuvioEngineRuntime by lazy {
-        NuvioEngineRuntime.load(DesktopEngineLibrary.resolve())
-    }
     private var statsJob: Job? = null
     private var cleanupJob: Job? = null
     private var engineEventsJob: Job? = null
@@ -316,7 +312,7 @@ actual object P2pStreamingEngine {
             "Could not create the Nuvio Engine cache directory"
         }
         migrateNestedPayloadDirectory(cacheDirectory)
-        val activeRuntime = runtime
+        val activeRuntime = DesktopEngineLibrary.runtime
         return activeRuntime.create(
             buildNuvioEngineConfig(
                 stateDirectory = stateDirectory,
@@ -571,7 +567,7 @@ actual object P2pStreamingEngine {
                 "demands=$activeDemands scheduledPieces=$scheduledPieces blockingPieces=$blockingPieces"
         }
 
-    private val DEFAULT_TRACKERS = listOf(
+    internal val DEFAULT_TRACKERS = listOf(
         "udp://zer0day.ch:1337/announce",
         "udp://tracker.publictracker.xyz:6969/announce",
         "udp://tracker.opentrackr.org:1337/announce",
