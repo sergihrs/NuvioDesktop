@@ -5,6 +5,7 @@ import com.nuvio.app.features.streams.StreamSubtitle
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -61,9 +62,11 @@ class DesktopDownloadSubtitlesTest {
         assertEquals(SRT, File(URI(track.url)).readText())
 
         DownloadsPlatformDownloader.removeFile(localFileUri)
-        DownloadsPlatformDownloader.removePartialFile(item.fileName)
+        DownloadsPlatformDownloader.removePartialFile(item, keepTorrentState = false)
+        withTimeout(10_000) {
+            while (File(URI(localFileUri)).parentFile.listFiles().orEmpty().isNotEmpty()) delay(20)
+        }
         assertTrue(DownloadSubtitles.localSubtitles(localFileUri).isEmpty())
-        assertTrue(File(URI(localFileUri)).parentFile.listFiles().orEmpty().isEmpty())
     }
 
     @Test

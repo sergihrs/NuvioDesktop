@@ -19,6 +19,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.createDirectories
 
 private val desktopDownloadHttpClient: HttpClient = HttpClient.newBuilder()
@@ -28,6 +29,12 @@ private val desktopDownloadHttpClient: HttpClient = HttpClient.newBuilder()
 
 internal actual object DownloadsPlatformDownloader {
     actual val supportsTorrentSources: Boolean = true
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // The latest task of each destination file. Each task waits for the one before it, so a resumed download never
+    // writes beside a paused task that is still stopping, and removing a download can wait for its tasks to end.
+    private val tasks = ConcurrentHashMap<String, Job>()
 
     private val downloadsDir: File
         get() = File(DesktopStorage.rootDir.resolve("downloads").also { it.createDirectories() }.toUri())
@@ -46,14 +53,13 @@ internal actual object DownloadsPlatformDownloader {
         onFailure: (message: String) -> Unit,
         onPaused: () -> Unit,
     ): DownloadsTaskHandle {
-        val job = SupervisorJob()
-        val scope = CoroutineScope(job + Dispatchers.IO)
-
-        scope.launch {
+        val previous = tasks[request.destinationFileName]
+        val job = scope.launch {
             val destination = File(downloadsDir, request.destinationFileName)
             val tempFile = File(downloadsDir, "${request.destinationFileName}.part")
 
             try {
+                previous?.join()
                 DownloadSubtitles.prepare(request.item, destination.toURI().toString())
                 val torrent = request.item.torrentSource
                 val totalBytes = if (torrent != null) {
@@ -61,6 +67,8 @@ internal actual object DownloadsPlatformDownloader {
                 } else {
                     downloadToTempFile(request, tempFile, onProgress)
                 }
+                // A transfer can end as its task is cancelled; a cancelled task never publishes the file.
+                ensureActive()
 
                 if (destination.exists()) {
                     destination.delete()
@@ -79,6 +87,8 @@ internal actual object DownloadsPlatformDownloader {
                 onFailure(error.message ?: "Download failed")
             }
         }
+        tasks[request.destinationFileName] = job
+        job.invokeOnCompletion { tasks.remove(request.destinationFileName, job) }
 
         return DesktopDownloadsTaskHandle(job)
     }
@@ -89,11 +99,17 @@ internal actual object DownloadsPlatformDownloader {
         return runCatching { file.delete() }.getOrDefault(false)
     }
 
-    actual fun removePartialFile(destinationFileName: String): Boolean {
-        DownloadSubtitleStorage(File(downloadsDir, destinationFileName).toURI().toString()).remove()
-        val tempFile = File(downloadsDir, "$destinationFileName.part")
-        if (!tempFile.exists()) return true
-        return runCatching { tempFile.delete() }.getOrDefault(false)
+    actual fun removePartialFile(item: DownloadItem, keepTorrentState: Boolean) {
+        val task = tasks[item.fileName]
+        scope.launch {
+            task?.join()
+            val destination = File(downloadsDir, item.fileName)
+            DownloadSubtitleStorage(destination.toURI().toString()).remove()
+            File(downloadsDir, "${item.fileName}.part").delete()
+            // A task cancelled as it finished may have saved the file all the same.
+            destination.delete()
+            if (!keepTorrentState) item.torrentSource?.let { P2pDownloadEngine.discard(it.infoHash) }
+        }
     }
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {

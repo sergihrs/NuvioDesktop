@@ -169,10 +169,10 @@ internal actual object DownloadsPlatformDownloader {
         return removePathIfExists("${downloadsDirectoryPath()}/$fileName")
     }
 
-    actual fun removePartialFile(destinationFileName: String): Boolean {
-        val destinationPath = "${downloadsDirectoryPath()}/$destinationFileName"
+    actual fun removePartialFile(item: DownloadItem, keepTorrentState: Boolean) {
+        val destinationPath = "${downloadsDirectoryPath()}/${item.fileName}"
         DownloadSubtitleStorage(NSURL.fileURLWithPath(destinationPath).absoluteString!!).remove()
-        return removePathIfExists("$destinationPath.part")
+        removePathIfExists("$destinationPath.part")
     }
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {
