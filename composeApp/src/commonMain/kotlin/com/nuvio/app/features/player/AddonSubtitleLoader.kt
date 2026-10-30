@@ -100,6 +100,7 @@ private suspend fun parseAddonSubtitles(response: String, request: SubtitleAddon
             addonName = request.addonName,
             isVideoHashMatch = (obj[SubtitleMatchedByField] as? JsonPrimitive)?.contentOrNull ==
                 SubtitleMatchedByVideoHash,
+            fileName = obj.stringValue(SubtitleFileNameField),
         )
     }
 }
@@ -111,6 +112,9 @@ private suspend fun parseAddonSubtitles(response: String, request: SubtitleAddon
  */
 private const val SubtitleMatchedByField = "m"
 private const val SubtitleMatchedByVideoHash = "h"
+
+/** OpenSubtitles v3 also gives the subtitle's file name, e.g. "Show.S02E06.720p.WEB-DL_forced.srt". */
+private const val SubtitleFileNameField = "subtitleFileName"
 
 private fun canonicalSubtitleType(type: String): String =
     if (type.equals("tv", ignoreCase = true)) "series" else type.lowercase()

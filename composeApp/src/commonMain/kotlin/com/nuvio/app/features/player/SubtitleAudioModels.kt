@@ -35,6 +35,8 @@ data class AddonSubtitle(
     val isSelected: Boolean = false,
     /** The addon matched this subtitle by the playing file's hash, so it is in sync with it. */
     val isVideoHashMatch: Boolean = false,
+    /** The name of the subtitle file, when the addon gives it (OpenSubtitles marks forced ones only there). */
+    val fileName: String? = null,
 )
 
 internal enum class SubtitleTab {

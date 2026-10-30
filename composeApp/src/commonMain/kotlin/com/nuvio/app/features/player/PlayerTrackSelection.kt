@@ -319,8 +319,16 @@ internal fun subtitleTrackMatchesSelectedAudioLanguage(
 
 internal fun addonSubtitleIsForced(subtitle: AddonSubtitle): Boolean {
     return listOfNotNull(subtitle.id, subtitle.url, subtitle.addonName)
-        .any { value -> value.contains("forced", ignoreCase = true) }
+        .any { value -> value.contains("forced", ignoreCase = true) } ||
+        subtitle.fileName?.let(::isForcedSubtitleFileName) == true
 }
+
+// "forced" must end the name, so a title such as "Forced.Entry.1980.srt" doesn't count.
+private val ForcedFileNamePattern = Regex("(^|[^a-z])forced[)\\]]*$", RegexOption.IGNORE_CASE)
+
+/** Whether a subtitle file's name marks it as forced, e.g. "Movie.de.forced.srt" or "Show.S02E06_forced.srt". */
+internal fun isForcedSubtitleFileName(fileName: String): Boolean =
+    ForcedFileNamePattern.containsMatchIn(fileName.substringBeforeLast('.'))
 
 /** Moves subtitles the addon matched by the video hash to the front, keeping the order otherwise. */
 internal fun List<AddonSubtitle>.preferringVideoHashMatches(): List<AddonSubtitle> =

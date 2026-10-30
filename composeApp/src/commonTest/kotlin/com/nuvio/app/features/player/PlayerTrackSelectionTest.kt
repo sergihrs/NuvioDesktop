@@ -315,6 +315,21 @@ class PlayerTrackSelectionTest {
     }
 
     @Test
+    fun aFileNameEndingInForcedMarksAnAddonSubtitleForced() {
+        // OpenSubtitles gives forced subtitles plain ids and URLs; only the file name says so.
+        val forced = addonSubtitle(id = "8293341", language = "de")
+            .copy(fileName = "How.to.Sell.Drugs.Online.Fast.S02E06.720p.NF.WEB-DL.DDP5.1.H.264-NTb_forced.srt")
+
+        assertEquals(true, addonSubtitleIsForced(forced))
+        assertEquals(true, isForcedSubtitleFileName("Movie.de.forced.srt"))
+        assertEquals(true, isForcedSubtitleFileName("3.forced.srt"))
+        assertEquals(true, isForcedSubtitleFileName("Movie [Forced].srt"))
+        assertEquals(false, isForcedSubtitleFileName("Forced.Entry.1980.1080p.srt"))
+        assertEquals(false, isForcedSubtitleFileName("Movie.unforced.srt"))
+        assertEquals(false, isForcedSubtitleFileName("3.srt"))
+    }
+
+    @Test
     fun preferredOnlyFilteringRemovesNonPreferredAddons() {
         val subtitles = listOf(
             addonSubtitle(id = "english", language = "en"),
