@@ -4379,53 +4379,6 @@ document.addEventListener("keydown", event => {
     send("playNextEpisode", 0);
     return;
   }
-  if (event.code === "KeyB") {
-    event.preventDefault();
-    if (state.audioTracks && state.audioTracks.length > 0) {
-      const currentIndex = state.audioTracks.findIndex(t => t.selected);
-      const nextIndex = currentIndex >= 0 ? (currentIndex + 1) % state.audioTracks.length : 0;
-      send("selectAudioTrack", trackIdValue(state.audioTracks[nextIndex]));
-    }
-    return;
-  }
-  if (event.code === "KeyV") {
-    event.preventDefault();
-    const isOff = !normalizeTracks(state.subtitleTracks).some(t => t.selected);
-    if (isOff) {
-      if (window.lastActiveSubtitle) {
-        if (window.lastActiveSubtitle.kind === "builtIn") send("selectBuiltInSubtitleTrack", window.lastActiveSubtitle.index);
-        else send("selectAddonSubtitle", window.lastActiveSubtitle.index);
-      } else {
-        const options = subtitleSelectionOptions();
-        if (options.length > 0) {
-          if (options[0].kind === "builtIn") send("selectBuiltInSubtitleTrack", options[0].index);
-          else send("selectAddonSubtitle", options[0].index);
-        } else if (state.subtitleTracks && state.subtitleTracks.length > 0) {
-          send("selectBuiltInSubtitleTrack", state.subtitleTracks[0].index);
-        }
-      }
-    } else {
-      const activeOption = selectedSubtitleOption(subtitleSelectionOptions());
-      if (activeOption) {
-        window.lastActiveSubtitle = activeOption;
-      } else {
-        const activeTrack = normalizeTracks(state.subtitleTracks).find(t => t.selected);
-        if (activeTrack) window.lastActiveSubtitle = { kind: "builtIn", index: activeTrack.index };
-      }
-      send("selectBuiltInSubtitleTrack", -1);
-    }
-    return;
-  }
-  if (event.code === "KeyG") {
-    event.preventDefault();
-    send("subtitleDelayDelta", -100);
-    return;
-  }
-  if (event.code === "KeyH") {
-    event.preventDefault();
-    send("subtitleDelayDelta", 100);
-    return;
-  }
   if (event.code === "KeyM") {
     event.preventDefault();
     if (state.volumeLevel > 0) {
@@ -4439,28 +4392,9 @@ document.addEventListener("keydown", event => {
     showPlayerToast(volumeToastLabel(0), { icon: state.volumeLevel > 0 ? "icon-volume" : "icon-volume-muted" });
     return;
   }
-  if (event.code === "KeyO") {
-    event.preventDefault();
-    const style = state.subtitleStyle || {};
-    const currentOpacity = Math.round((parseArgb(style.textColor).alpha / 255) * 100);
-    if (currentOpacity > 50) {
-      window.lastSubtitleOpacity = currentOpacity;
-      send("subtitleTextOpacity", 50);
-    } else {
-      send("subtitleTextOpacity", window.lastSubtitleOpacity && window.lastSubtitleOpacity > 50 ? window.lastSubtitleOpacity : 100);
-    }
-    return;
-  }
   if (event.code === "KeyP") {
     event.preventDefault();
     send("pictureInPicture", 0);
-    return;
-  }
-  if (event.code === "KeyI") {
-    event.preventDefault();
-    const style = state.subtitleStyle || {};
-    const currentOpacity = Math.round((parseArgb(style.textColor).alpha / 255) * 100);
-    send("subtitleTextOpacity", Math.max(0, currentOpacity - 10));
     return;
   }
   if (event.shiftKey && event.code === "Comma") {
