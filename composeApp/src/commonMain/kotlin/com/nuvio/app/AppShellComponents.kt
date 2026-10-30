@@ -70,6 +70,7 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.cloud.CloudLibraryContentType
 import com.nuvio.app.features.cloud.CloudLibraryFile
 import com.nuvio.app.features.cloud.CloudLibraryItem
+import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.home.HomeCatalogSection
 import com.nuvio.app.features.home.HomeScreen
 import com.nuvio.app.features.home.MetaPreview
@@ -153,6 +154,7 @@ internal data class AppTabState(
     val libraryDisintegrationRequest: DisintegrationRequest<String>? = null,
     val continueWatchingDisintegrationRequest: DisintegrationRequest<String>? = null,
     val requestedSettingsPageName: String? = null,
+    val libraryDownloadsRequested: Boolean = false,
 )
 
 internal data class AppTabRequests(
@@ -171,7 +173,8 @@ internal data class AppTabActions(
     val onLibrarySectionViewAllClick: ((LibrarySection, LibrarySortOption) -> Unit)? = null,
     val onCloudFilePlay: ((CloudLibraryItem, CloudLibraryFile) -> Unit)? = null,
     val onConnectCloudClick: (() -> Unit)? = null,
-    val onDownloadsClick: () -> Unit = {},
+    val onDownloadClick: ((DownloadItem) -> Unit)? = null,
+    val onDownloadGroupClick: ((showId: String, title: String) -> Unit)? = null,
     val onContinueWatchingClick: ((ContinueWatchingItem) -> Unit)? = null,
     val onContinueWatchingLongPress: ((ContinueWatchingItem) -> Unit)? = null,
     val onSwitchProfile: (() -> Unit)? = null,
@@ -190,6 +193,7 @@ internal data class AppTabActions(
     val onWatchPartySettingsClick: () -> Unit = {},
     val onFolderClick: ((collectionId: String, folderId: String) -> Unit)? = null,
     val onRequestedSettingsPageConsumed: () -> Unit = {},
+    val onLibraryDownloadsRequestConsumed: () -> Unit = {},
     val onInitialHomeContentRendered: () -> Unit = {},
 )
 
@@ -278,7 +282,10 @@ internal fun AppTabHost(
                     onCatalogClick = actions.onCatalogClick,
                     onPreviewClick = actions.onPosterClick,
                     onPreviewLongClick = actions.onPosterLongClick,
-                    onDownloadsClick = actions.onDownloadsClick,
+                    onDownloadClick = actions.onDownloadClick,
+                    onDownloadGroupClick = actions.onDownloadGroupClick,
+                    downloadsRequested = state.libraryDownloadsRequested,
+                    onDownloadsRequestConsumed = actions.onLibraryDownloadsRequestConsumed,
                     disintegrationRequest = state.libraryDisintegrationRequest,
                 )
             }

@@ -1132,6 +1132,28 @@ private fun formatEpisodeRuntime(runtimeMinutes: Int): String {
     return formatRuntimeFromMinutes(runtimeMinutes)
 }
 
+/** The episode list's "Downloaded" pill, for the hero of a movie with a completed download. */
+@Composable
+internal fun MovieDownloadedBadge(metaId: String) {
+    val downloads by remember {
+        DownloadsRepository.ensureLoaded()
+        DownloadsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val isDownloaded = remember(downloads, metaId) {
+        downloads.items.any { it.isPlayable && !it.isEpisode && it.parentMetaId == metaId }
+    }
+    if (!isDownloaded) return
+    EpisodeCodeBadge(
+        text = stringResource(Res.string.provider_downloaded),
+        textSize = 12.sp,
+        radius = 8.dp,
+        horizontalPadding = 10.dp,
+        verticalPadding = 5.dp,
+        backgroundAlpha = 0.85f,
+        icon = Icons.Rounded.DownloadDone,
+    )
+}
+
 @Composable
 private fun EpisodeCodeBadge(
     text: String,

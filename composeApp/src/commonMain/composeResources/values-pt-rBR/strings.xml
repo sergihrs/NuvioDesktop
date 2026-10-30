@@ -628,15 +628,12 @@
     <string name="detail_tab_trailer">Trailer</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Trailers</string>
-    <string name="downloads_empty_episodes">Nenhum episódio concluído</string>
     <string name="downloads_empty_title">Nenhum download ainda</string>
-    <string name="downloads_episode_count">%1$d episódio(s) baixado(s)</string>
     <string name="downloads_open_directory">Abrir pasta de downloads</string>
     <string name="downloads_open_directory_failed">Não foi possível abrir a pasta de downloads</string>
     <string name="downloads_section_active">Ativo</string>
     <string name="downloads_section_movies">Filmes</string>
     <string name="downloads_section_shows">Séries</string>
-    <string name="downloads_show_downloads">Mostrar Downloads</string>
     <string name="downloads_status_completed">Concluído • %1$s</string>
     <string name="downloads_status_downloading">Baixando • %1$s</string>
     <string name="downloads_status_failed">Falhou</string>
@@ -1912,7 +1909,6 @@
     <string name="details_episode_badge_file">ARQUIVO</string>
     <string name="downloads_enqueue_missing_url">Nenhum link direto de stream disponível</string>
     <string name="downloads_enqueue_replaced">Download anterior substituído</string>
-    <string name="downloads_enqueue_started">Download iniciado</string>
     <string name="downloads_enqueue_unsupported_format">Formato de stream não suportado para downloads</string>
     <string name="downloads_error_empty_body">Corpo da resposta vazio</string>
     <string name="downloads_error_finalize_failed">Falha ao finalizar o arquivo de download</string>

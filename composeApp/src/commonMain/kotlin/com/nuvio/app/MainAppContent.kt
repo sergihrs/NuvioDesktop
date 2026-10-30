@@ -106,6 +106,7 @@ import com.nuvio.app.features.collection.CollectionSyncService
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.downloads.DownloadItem
+import com.nuvio.app.features.downloads.DownloadPrompt
 import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.home.HomeCatalogSection
@@ -296,6 +297,7 @@ internal fun MainAppContent(
         val libraryDisintegrationRequests = remember { DisintegrationRequestController<String>() }
         val continueWatchingDisintegrationRequests = remember { DisintegrationRequestController<String>() }
         var requestedSettingsPageName by rememberSaveable { mutableStateOf<String?>(null) }
+        var libraryDownloadsRequested by rememberSaveable { mutableStateOf(false) }
         var showLibraryListPicker by remember { mutableStateOf(false) }
         var pickerItem by remember { mutableStateOf<LibraryItem?>(null) }
         var pickerTitle by remember { mutableStateOf("") }
@@ -371,7 +373,6 @@ internal fun MainAppContent(
     val metaScreenSettingsTitle = stringResource(Res.string.compose_settings_page_meta_screen)
     val continueWatchingSettingsTitle = stringResource(Res.string.compose_settings_page_continue_watching)
     val debridSettingsTitle = stringResource(Res.string.compose_settings_page_debrid)
-    val downloadsTitle = stringResource(Res.string.compose_settings_root_downloads_title)
     val addonsSettingsTitle = stringResource(Res.string.compose_settings_page_addons)
     val pluginsSettingsTitle = stringResource(Res.string.compose_settings_page_plugins)
     val accountSettingsTitle = stringResource(Res.string.compose_settings_page_account)
@@ -418,6 +419,12 @@ internal fun MainAppContent(
         } else {
             selectedTab = tab
         }
+    }
+
+    fun openLibraryDownloads() {
+        navController.popToRoot()
+        activateTab(AppScreenTab.Library)
+        libraryDownloadsRequested = true
     }
 
     fun handleRootTabClick(tab: AppScreenTab) {
@@ -664,11 +671,9 @@ internal fun MainAppContent(
                 val hasPlayableDownload = downloadsUiState.completedItems.any {
                     DownloadsRepository.playableLocalFileUri(it) != null
                 }
-                if (hasPlayableDownload) {
-                    activateTab(AppScreenTab.Library)
-                    navController.navigate(DownloadsRoute(downloadsTitle)) {
-                        launchSingleTop = true
-                    }
+                // Only from the tabs: a page opened meanwhile (e.g. by a deep link) stays open.
+                if (hasPlayableDownload && navController.currentRoute is TabsRoute) {
+                    openLibraryDownloads()
                 }
             }
         }
@@ -787,10 +792,7 @@ internal fun MainAppContent(
 
                     AppDeepLink.Downloads -> {
                         if (AppFeaturePolicy.downloadsEnabled) {
-                            activateTab(AppScreenTab.Library)
-                            navController.navigate(DownloadsRoute(downloadsTitle)) {
-                                launchSingleTop = true
-                            }
+                            openLibraryDownloads()
                         }
                         AppDeepLinkRepository.markConsumed(deepLink)
                     }
@@ -1407,6 +1409,7 @@ internal fun MainAppContent(
                             libraryDisintegrationRequest = libraryDisintegrationRequests.current,
                             continueWatchingDisintegrationRequest = continueWatchingDisintegrationRequests.current,
                             requestedSettingsPageName = requestedSettingsPageName,
+                            libraryDownloadsRequested = libraryDownloadsRequested,
                         ),
                         actions = { isTabletLayout ->
                             AppTabActions(
@@ -1465,7 +1468,10 @@ internal fun MainAppContent(
                                         activateTab(AppScreenTab.Settings)
                                     }
                                 },
-                                onDownloadsClick = { navController.navigate(DownloadsRoute(downloadsTitle)) },
+                                onDownloadClick = ::openDownloadedItem,
+                                onDownloadGroupClick = { showId, title ->
+                                    navController.navigate(DownloadShowRoute(showId, title))
+                                },
                                 onContinueWatchingClick = onContinueWatchingClick,
                                 onContinueWatchingLongPress = onContinueWatchingLongPress,
                                 onSwitchProfile = onSwitchProfile,
@@ -1530,6 +1536,9 @@ internal fun MainAppContent(
                                 },
                                 onRequestedSettingsPageConsumed = {
                                     requestedSettingsPageName = null
+                                },
+                                onLibraryDownloadsRequestConsumed = {
+                                    libraryDownloadsRequested = false
                                 },
                                 onInitialHomeContentRendered = { initialHomeReady = true },
                             )
@@ -1681,14 +1690,6 @@ internal fun MainAppContent(
                         onTestUpdateBanner = if (
                             AppFeaturePolicy.inAppUpdaterEnabled && AppUpdaterPlatform.isDebugBuild
                         ) appUpdaterController::showDebugTestUpdate else null,
-                    )
-                }
-                entry<DownloadsRoute> { route ->
-                    DownloadsDestination(
-                        route = route,
-                        navController = navController,
-                        useNativeNavigation = useNativeNavigation,
-                        onOpenDownload = ::openDownloadedItem,
                     )
                 }
                 entry<DownloadShowRoute> { route ->
@@ -2144,6 +2145,7 @@ internal fun MainAppContent(
             NuvioFloatingPrompt(
                 visible = resumePromptItem != null,
                 imageUrl = resumePromptItem?.poster ?: resumePromptItem?.imageUrl,
+                label = stringResource(Res.string.floating_prompt_continue_where_left_off),
                 title = resumePromptItem?.title.orEmpty(),
                 subtitle = resumePromptItem?.let { localizedContinueWatchingSubtitle(it) }.orEmpty(),
                 progressFraction = resumePromptItem?.progressFraction ?: 0f,
@@ -2154,6 +2156,14 @@ internal fun MainAppContent(
                     openContinueWatching(item, false, false)
                 },
                 onDismiss = { resumePromptItem = null },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(15f),
+            )
+
+            DownloadPrompt(
+                enabled = resumePromptItem == null && currentRoute !is PlayerRoute && currentRoute !is PartyRoute,
+                onOpenDownloads = ::openLibraryDownloads,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .zIndex(15f),

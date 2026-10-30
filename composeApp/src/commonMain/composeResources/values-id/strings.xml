@@ -478,13 +478,10 @@
     <string name="detail_tab_trailer">Trailer</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Trailer</string>
-    <string name="downloads_empty_episodes">Tidak ada episode yang selesai diunduh</string>
     <string name="downloads_empty_title">Belum ada unduhan</string>
-    <string name="downloads_episode_count">%1$d episode diunduh</string>
     <string name="downloads_section_active">Aktif</string>
     <string name="downloads_section_movies">Film</string>
     <string name="downloads_section_shows">Serial</string>
-    <string name="downloads_show_downloads">Tampilkan Unduhan</string>
     <string name="downloads_status_completed">Selesai • %1$s</string>
     <string name="downloads_status_downloading">Mengunduh • %1$s</string>
     <string name="downloads_status_failed">Gagal</string>
@@ -1353,7 +1350,6 @@
     <string name="details_episode_badge_file">FILE</string>
     <string name="downloads_enqueue_missing_url">Tidak ada tautan stream langsung tersedia</string>
     <string name="downloads_enqueue_replaced">Menggantikan unduhan sebelumnya</string>
-    <string name="downloads_enqueue_started">Unduhan dimulai</string>
     <string name="downloads_enqueue_unsupported_format">Format stream tidak didukung untuk unduhan</string>
     <string name="downloads_error_empty_body">Badan respons kosong</string>
     <string name="downloads_error_http_failed">Permintaan gagal dengan HTTP %1$d</string>

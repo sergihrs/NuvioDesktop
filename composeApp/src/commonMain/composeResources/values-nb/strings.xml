@@ -799,13 +799,10 @@
     <string name="download_failed">Nedlasting mislyktes</string>
     <string name="downloads_channel_description">Viser live nedlastingsfremdrift og kontroller.</string>
     <string name="downloads_channel_name">Nedlastinger</string>
-    <string name="downloads_empty_episodes">Ingen fullførte episoder</string>
     <string name="downloads_empty_title">Ingen nedlastinger ennå</string>
     <string name="downloads_enqueue_missing_url">Ingen direkte strøm-lenke tilgjengelig</string>
     <string name="downloads_enqueue_replaced">Erstattet tidligere nedlasting</string>
-    <string name="downloads_enqueue_started">Nedlasting startet</string>
     <string name="downloads_enqueue_unsupported_format">Ikke støttet strømformat for nedlastinger</string>
-    <string name="downloads_episode_count">%1$d nedlastet episode(r)</string>
     <string name="downloads_error_empty_body">Tom svarbody</string>
     <string name="downloads_error_finalize_failed">Kunne ikke fullføre nedlastingsfil</string>
     <string name="downloads_error_finalize_file_failed">Kunne ikke fullføre nedlastingsfil</string>
@@ -828,7 +825,6 @@
     <string name="downloads_section_active">Aktive</string>
     <string name="downloads_section_movies">Filmer</string>
     <string name="downloads_section_shows">Serier</string>
-    <string name="downloads_show_downloads">Vis nedlastinger</string>
     <string name="downloads_status_completed">Fullført • %1$s</string>
     <string name="downloads_status_downloading">Laster ned • %1$s</string>
     <string name="downloads_status_failed">Mislyktes</string>

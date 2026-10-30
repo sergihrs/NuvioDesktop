@@ -284,7 +284,6 @@
     <string name="detail_comments_title">תגובות</string>
     <string name="detail_tab_trailer">טריילר</string>
     <string name="detail_trailers_title">טריילרים</string>
-    <string name="downloads_empty_episodes">אין פרקים שהושלמו</string>
     <string name="downloads_empty_title">עדיין אין הורדות</string>
     <string name="downloads_section_active">פעיל</string>
     <string name="downloads_section_movies">סרטים</string>
@@ -654,7 +653,6 @@
     <string name="details_episode_badge_file">קובץ</string>
     <string name="downloads_enqueue_missing_url">אין קישור Stream ישיר זמין</string>
     <string name="downloads_enqueue_replaced">ההורדה הקודמת הוחלפה</string>
-    <string name="downloads_enqueue_started">ההורדה החלה</string>
     <string name="downloads_enqueue_unsupported_format">פורמט ה-Stream לא נתמך להורדות</string>
     <string name="downloads_error_empty_body">גוף תגובה ריק</string>
     <string name="downloads_error_finalize_failed">סיום קובץ ההורדה נכשל</string>

@@ -23,8 +23,10 @@ object DownloadsRepository {
     private val _uiState = MutableStateFlow(DownloadsUiState())
     val uiState: StateFlow<DownloadsUiState> = _uiState.asStateFlow()
 
-    private val _hasUnseenCompleted = MutableStateFlow(false)
-    val hasUnseenCompleted: StateFlow<Boolean> = _hasUnseenCompleted.asStateFlow()
+    private val _promptedDownloadId = MutableStateFlow<String?>(null)
+
+    /** The download the in-app prompt follows: set when one starts, finishes or fails. */
+    val promptedDownloadId: StateFlow<String?> = _promptedDownloadId.asStateFlow()
 
     private val activeHandles = mutableMapOf<String, DownloadsTaskHandle>()
     private var hasLoaded = false
@@ -39,15 +41,15 @@ object DownloadsRepository {
         loadFromDisk()
     }
 
-    fun markCompletedSeen() {
-        _hasUnseenCompleted.value = false
+    fun dismissPrompt() {
+        _promptedDownloadId.value = null
     }
 
     fun clearLocalState() {
         activeHandles.values.forEach(DownloadsTaskHandle::cancel)
         activeHandles.clear()
         hasLoaded = false
-        _hasUnseenCompleted.value = false
+        _promptedDownloadId.value = null
         _uiState.value = DownloadsUiState()
         notifyLiveStatusPlatform()
     }
@@ -215,6 +217,7 @@ object DownloadsRepository {
         publish(currentItems)
         persist()
         startDownload(item)
+        _promptedDownloadId.value = item.id
 
         return if (replacedExisting) {
             DownloadEnqueueResult.Replaced
@@ -290,7 +293,7 @@ object DownloadsRepository {
     }
 
     private fun loadFromDisk() {
-        _hasUnseenCompleted.value = false
+        _promptedDownloadId.value = null
         hasLoaded = true
         val payload = DownloadsStorage.loadPayload().orEmpty().trim()
         if (payload.isEmpty()) {
@@ -414,9 +417,10 @@ object DownloadsRepository {
 
     private fun publish(items: List<DownloadItem>) {
         val previousStatuses = _uiState.value.items.associate { it.id to it.status }
-        if (items.any { it.status == DownloadStatus.Completed && previousStatuses[it.id].let { status -> status != null && status != DownloadStatus.Completed } }) {
-            _hasUnseenCompleted.value = true
-        }
+        items.firstOrNull { item ->
+            previousStatuses[item.id] == DownloadStatus.Downloading &&
+                (item.status == DownloadStatus.Completed || item.status == DownloadStatus.Failed)
+        }?.let { _promptedDownloadId.value = it.id }
         _uiState.value = DownloadsUiState(
             items = items,
         )

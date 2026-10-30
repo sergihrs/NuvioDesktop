@@ -512,13 +512,10 @@
     <string name="detail_tab_trailer">Trailer</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Trailery</string>
-    <string name="downloads_empty_episodes">Žádné dokončené epizody</string>
     <string name="downloads_empty_title">Zatím žádné stažené položky</string>
-    <string name="downloads_episode_count">%1$d stažených epizod</string>
     <string name="downloads_section_active">Aktivní</string>
     <string name="downloads_section_movies">Filmy</string>
     <string name="downloads_section_shows">Seriály</string>
-    <string name="downloads_show_downloads">Zobrazit stahování</string>
     <string name="downloads_status_completed">Dokončeno • %1$s</string>
     <string name="downloads_status_downloading">Stahování • %1$s</string>
     <string name="downloads_status_failed">Selhalo</string>
@@ -1513,7 +1510,6 @@
     <string name="details_episode_badge_file">SOUBOR</string>
     <string name="downloads_enqueue_missing_url">Není k dispozici žádný přímý odkaz na stream</string>
     <string name="downloads_enqueue_replaced">Nahrazeno předchozí stahování</string>
-    <string name="downloads_enqueue_started">Stahování zahájeno</string>
     <string name="downloads_enqueue_unsupported_format">Nepodporovaný formát streamu pro stahování</string>
     <string name="downloads_error_empty_body">Prázdné tělo odpovědi</string>
     <string name="downloads_error_finalize_failed">Stahovaný soubor se nepodařilo dokončit</string>

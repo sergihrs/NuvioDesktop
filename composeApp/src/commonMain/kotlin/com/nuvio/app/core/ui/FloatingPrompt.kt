@@ -23,9 +23,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -52,9 +55,6 @@ import androidx.compose.ui.unit.dp
 import com.nuvio.app.isDesktop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import nuvio.composeapp.generated.resources.Res
-import nuvio.composeapp.generated.resources.floating_prompt_continue_where_left_off
-import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
 private const val AutoDismissDelayMs = 15_000L
@@ -64,6 +64,7 @@ private const val SwipeDismissThreshold = 80f
 fun NuvioFloatingPrompt(
     visible: Boolean,
     imageUrl: String?,
+    label: String,
     title: String,
     subtitle: String,
     progressFraction: Float,
@@ -71,6 +72,8 @@ fun NuvioFloatingPrompt(
     onAction: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    actionIcon: ImageVector = Icons.Rounded.PlayArrow,
+    dismissLabel: String? = null,
     autoDismissMs: Long = AutoDismissDelayMs,
 ) {
     val tokens = MaterialTheme.nuvio
@@ -174,6 +177,7 @@ fun NuvioFloatingPrompt(
             contentAlignment = Alignment.BottomCenter,
         ) {
             Surface(
+                onClick = actionWithHaptic,
                 modifier = Modifier.onSizeChanged { promptHeightPx = it.height },
                 shape = tokens.shapes.card,
                 color = tokens.colors.surfacePopover,
@@ -213,9 +217,11 @@ fun NuvioFloatingPrompt(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = stringResource(Res.string.floating_prompt_continue_where_left_off),
+                                text = label,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = title,
@@ -224,13 +230,15 @@ fun NuvioFloatingPrompt(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = tokens.colors.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (subtitle.isNotBlank()) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
 
                         Box(
@@ -243,9 +251,23 @@ fun NuvioFloatingPrompt(
                                 shape = tokens.shapes.avatar,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
+                                    imageVector = actionIcon,
                                     contentDescription = actionLabel,
                                     modifier = Modifier.size(tokens.icons.md),
+                                )
+                            }
+                        }
+
+                        if (dismissLabel != null) {
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.size(NuvioTokens.Space.s32),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = dismissLabel,
+                                    tint = tokens.colors.textMuted,
+                                    modifier = Modifier.size(tokens.icons.sm),
                                 )
                             }
                         }

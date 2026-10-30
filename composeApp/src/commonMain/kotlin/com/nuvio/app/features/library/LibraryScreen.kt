@@ -84,7 +84,13 @@ import com.nuvio.app.features.cloud.CloudLibraryItem
 import com.nuvio.app.features.cloud.CloudLibraryItemType
 import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.cloud.CloudLibraryUiState
+import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.features.debrid.DebridSettingsRepository
+import com.nuvio.app.features.downloads.DownloadDeleteConfirmation
+import com.nuvio.app.features.downloads.DownloadItem
+import com.nuvio.app.features.downloads.DownloadsFolderButton
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.downloadsLibraryContent
 import com.nuvio.app.features.home.HomeCatalogSection
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.components.HomeEmptyStateCard
@@ -117,7 +123,10 @@ fun LibraryScreen(
     onCatalogClick: ((HomeCatalogSection) -> Unit)? = null,
     onPreviewClick: ((MetaPreview) -> Unit)? = null,
     onPreviewLongClick: ((MetaPreview) -> Unit)? = null,
-    onDownloadsClick: (() -> Unit)? = null,
+    onDownloadClick: ((DownloadItem) -> Unit)? = null,
+    onDownloadGroupClick: ((showId: String, title: String) -> Unit)? = null,
+    downloadsRequested: Boolean = false,
+    onDownloadsRequestConsumed: () -> Unit = {},
     disintegrationRequest: DisintegrationRequest<String>? = null,
 ) {
     val uiState by remember {
@@ -153,12 +162,21 @@ fun LibraryScreen(
         ServerRepository.uiState
     }.collectAsStateWithLifecycle()
     val hasServers = serversUiState.connections.any { it.enabled }
-    var sourceModeName by rememberSaveable { mutableStateOf(LibraryViewMode.Saved.name) }
+    val defaultSourceMode = if (AppFeaturePolicy.downloadsEnabled) LibraryViewMode.Downloads else LibraryViewMode.Saved
+    var sourceModeName by rememberSaveable { mutableStateOf(defaultSourceMode.name) }
     val sourceMode = remember(sourceModeName, hasServers) {
-        runCatching { LibraryViewMode.valueOf(sourceModeName) }.getOrDefault(LibraryViewMode.Saved)
-            .takeUnless { it == LibraryViewMode.Servers && !hasServers }
+        runCatching { LibraryViewMode.valueOf(sourceModeName) }.getOrDefault(defaultSourceMode)
+            .takeUnless {
+                (it == LibraryViewMode.Servers && !hasServers) ||
+                    (it == LibraryViewMode.Downloads && !AppFeaturePolicy.downloadsEnabled)
+            }
             ?: LibraryViewMode.Saved
     }
+    val downloadsUiState by remember {
+        DownloadsRepository.ensureLoaded()
+        DownloadsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    var downloadPendingDeletionId by rememberSaveable { mutableStateOf<String?>(null) }
     var serverShelves by remember { mutableStateOf<List<LibraryServerShelf>?>(null) }
     var serverShelvesRequest by remember { mutableStateOf(0) }
     var selectedProviderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -267,6 +285,15 @@ fun LibraryScreen(
         scrollToTopRequests.collect {
             listState.animateScrollToItem(0)
         }
+    }
+
+    LaunchedEffect(downloadsRequested) {
+        if (!downloadsRequested) return@LaunchedEffect
+        if (AppFeaturePolicy.downloadsEnabled) {
+            sourceModeName = LibraryViewMode.Downloads.name
+            listState.scrollToItem(0)
+        }
+        onDownloadsRequestConsumed()
     }
 
     LaunchedEffect(sourceMode, serversUiState.revision, serverShelvesRequest) {
@@ -378,8 +405,8 @@ fun LibraryScreen(
                                         }
                                     }
                                 }
-                                if (onDownloadsClick != null) {
-                                    LibraryDownloadsButton(onClick = onDownloadsClick)
+                                if (sourceMode == LibraryViewMode.Downloads) {
+                                    DownloadsFolderButton()
                                 }
                             },
                         )
@@ -396,7 +423,15 @@ fun LibraryScreen(
                 }
             }
 
-            if (sourceMode == LibraryViewMode.Cloud) {
+            if (sourceMode == LibraryViewMode.Downloads) {
+                downloadsLibraryContent(
+                    uiState = downloadsUiState,
+                    horizontalPadding = 16.dp,
+                    onOpenDownload = { item -> onDownloadClick?.invoke(item) },
+                    onOpenGroup = { group -> onDownloadGroupClick?.invoke(group.parentMetaId, group.title) },
+                    onDeleteDownload = { downloadPendingDeletionId = it },
+                )
+            } else if (sourceMode == LibraryViewMode.Cloud) {
                 cloudLibraryContent(
                     uiState = cloudUiState,
                     selectedProviderId = selectedProviderId,
@@ -544,6 +579,11 @@ fun LibraryScreen(
             }
         }
     }
+
+    DownloadDeleteConfirmation(
+        downloadId = downloadPendingDeletionId,
+        onDismiss = { downloadPendingDeletionId = null },
+    )
 }
 
 private fun LazyListScope.cloudLibraryContent(
@@ -756,6 +796,13 @@ private fun LibrarySourceSwitch(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (AppFeaturePolicy.downloadsEnabled) {
+            LibraryChip(
+                label = stringResource(Res.string.compose_settings_root_downloads_title),
+                selected = selectedMode == LibraryViewMode.Downloads,
+                onClick = { onModeSelected(LibraryViewMode.Downloads) },
+            )
+        }
         LibraryChip(
             label = stringResource(Res.string.library_source_saved),
             selected = selectedMode == LibraryViewMode.Saved,
@@ -1234,6 +1281,7 @@ private fun CloudLibrarySkeletonRow(
 }
 
 private enum class LibraryViewMode {
+    Downloads,
     Saved,
     Cloud,
     Servers,

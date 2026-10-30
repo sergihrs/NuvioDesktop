@@ -52,6 +52,11 @@ internal class NuvioNavigator(
         }
     }
 
+    /** Pops every route above the root one, back to the tabs. */
+    fun popToRoot() {
+        while (backStack.size > 1) popBackStack()
+    }
+
     fun canPopBackStack(expectedRoute: AppRoute? = null): Boolean {
         if (expectedRoute != null && currentRoute != expectedRoute) return false
         return backStack.size > 1 || onExternalBack != null

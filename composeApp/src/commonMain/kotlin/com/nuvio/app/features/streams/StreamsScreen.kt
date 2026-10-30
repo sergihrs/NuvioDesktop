@@ -432,7 +432,7 @@ fun StreamsScreen(
                                         stream = resolved.stream,
                                         subtitleLanguages = subtitleLanguages,
                                     )
-                                    NuvioToastController.show(result.toastMessage())
+                                    result.toastMessage()?.let { NuvioToastController.show(it) }
                                 }
                                 else -> {
                                     val message = resolved.toastMessage()
@@ -459,7 +459,7 @@ fun StreamsScreen(
                             stream = stream,
                             subtitleLanguages = subtitleLanguages,
                         )
-                        NuvioToastController.show(result.toastMessage())
+                        result.toastMessage()?.let { NuvioToastController.show(it) }
                     }
                 },
                 onDismiss = { pendingDownloadStream = null },

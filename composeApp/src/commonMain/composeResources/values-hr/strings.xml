@@ -623,15 +623,12 @@
     <string name="detail_tab_trailer">Najava</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Najave</string>
-    <string name="downloads_empty_episodes">Nema dovršenih epizoda</string>
     <string name="downloads_empty_title">Još nema preuzimanja</string>
-    <string name="downloads_episode_count">%1$d preuzetih epizoda</string>
     <string name="downloads_open_directory">Otvori mapu s preuzimanjima</string>
     <string name="downloads_open_directory_failed">Nije uspjelo otvaranje mape s preuzimanjima</string>
     <string name="downloads_section_active">Aktivno</string>
     <string name="downloads_section_movies">Filmovi</string>
     <string name="downloads_section_shows">Serije</string>
-    <string name="downloads_show_downloads">Prikaži preuzimanja</string>
     <string name="downloads_status_completed">Dovršeno • %1$s</string>
     <string name="downloads_status_downloading">Preuzimanje • %1$s</string>
     <string name="downloads_status_failed">Neuspjelo</string>
@@ -1906,7 +1903,6 @@
     <string name="details_episode_badge_file">DATOTEKA</string>
     <string name="downloads_enqueue_missing_url">Nema dostupne izravne poveznice na stream</string>
     <string name="downloads_enqueue_replaced">Zamijenjeno prethodno preuzimanje</string>
-    <string name="downloads_enqueue_started">Preuzimanje započeto</string>
     <string name="downloads_enqueue_unsupported_format">Nepodržani format streama za preuzimanja</string>
     <string name="downloads_error_empty_body">Prazno tijelo odgovora</string>
     <string name="downloads_error_finalize_failed">Dovršavanje datoteke preuzimanja nije uspjelo</string>

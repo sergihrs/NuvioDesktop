@@ -624,15 +624,12 @@
     <string name="detail_tab_trailer">ট্রেলার</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">ট্রেলার</string>
-    <string name="downloads_empty_episodes">কোনো সম্পূর্ণ পর্ব নেই</string>
     <string name="downloads_empty_title">এখনো কোনো ডাউনলোড হয়নি</string>
-    <string name="downloads_episode_count">%1$d ডাউনলোড করা পর্বগুলি</string>
     <string name="downloads_open_directory">ডাউনলোড ফোল্ডার খুলুন</string>
     <string name="downloads_open_directory_failed">ডাউনলোড ফোল্ডার খুলতে পারেনি</string>
     <string name="downloads_section_active">সক্রিয়</string>
     <string name="downloads_section_movies">সিনেমা</string>
     <string name="downloads_section_shows">শো</string>
-    <string name="downloads_show_downloads">ডাউনলোড দেখান</string>
     <string name="downloads_status_completed">সম্পূর্ণ হয়েছে • %1$s</string>
     <string name="downloads_status_downloading">ডাউনলোড হচ্ছে • %1$s</string>
     <string name="downloads_status_failed">ব্যর্থ</string>
@@ -1854,7 +1851,6 @@
     <string name="details_episode_badge_file">ফাইল</string>
     <string name="downloads_enqueue_missing_url">কোনো সরাসরি স্ট্রিম লিঙ্ক উপলব্ধ নেই</string>
     <string name="downloads_enqueue_replaced">পূর্ববর্তী ডাউনলোড প্রতিস্থাপিত</string>
-    <string name="downloads_enqueue_started">ডাউনলোড শুরু</string>
     <string name="downloads_enqueue_unsupported_format">ডাউনলোডের জন্য অসমর্থিত স্ট্রিম ফর্ম্যাট</string>
     <string name="downloads_error_empty_body">খালি রেসপন্স বডি</string>
     <string name="downloads_error_finalize_failed">ডাউনলোড ফাইল চূড়ান্ত করতে ব্যর্থ হয়েছে</string>
