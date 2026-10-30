@@ -394,7 +394,6 @@ internal fun MainAppContent(
         mutableStateOf(!ownsAppRuntime)
     }
     var offlineLaunchRouteHandled by rememberSaveable { mutableStateOf(false) }
-    var networkToastBaselineReady by rememberSaveable { mutableStateOf(false) }
     var lastNetworkToastCondition by rememberSaveable { mutableStateOf(NetworkCondition.Unknown.name) }
     var watchSourceReconnectPending by remember { mutableStateOf(false) }
     val homeCatalogRefreshKey = remember(addonsUiState.addons) {
@@ -576,12 +575,6 @@ internal fun MainAppContent(
     LaunchedEffect(networkStatusUiState.condition) {
         if (!ownsAppRuntime) return@LaunchedEffect
         val condition = networkStatusUiState.condition
-        if (!networkToastBaselineReady) {
-            networkToastBaselineReady = true
-            lastNetworkToastCondition = condition.name
-            return@LaunchedEffect
-        }
-
         val previousConditionName = lastNetworkToastCondition
         if (previousConditionName == condition.name) return@LaunchedEffect
 

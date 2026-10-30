@@ -6,10 +6,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.Res
@@ -66,16 +69,46 @@ internal suspend fun resolveNetworkCondition(
 ): NetworkCondition =
     when {
         !probeInternet() -> NetworkCondition.NoInternet
-        serverUrls.isNotEmpty() && serverUrls.none { url -> probeServer(url) } -> NetworkCondition.ServersUnreachable
+        serverUrls.isNotEmpty() && !serverUrls.anyAnswers(probeServer) -> NetworkCondition.ServersUnreachable
         else -> NetworkCondition.Online
     }
+
+/**
+ * What to show while the probes run. Without a network link they can only time out (a VPN tunnel left up
+ * swallows them until then), so that is NoInternet at once; an answering probe still overrides it.
+ */
+internal fun conditionWhileProbing(current: NetworkCondition, linkDown: Boolean): NetworkCondition =
+    when {
+        linkDown -> NetworkCondition.NoInternet
+        current == NetworkCondition.Unknown -> NetworkCondition.Checking
+        else -> current
+    }
+
+/** True as soon as one probe answers; they run at once, so a hanging probe cannot delay the others. */
+internal suspend fun <T> List<T>.anyAnswers(probe: suspend (T) -> Boolean): Boolean =
+    channelFlow { forEach { item -> launch { send(probe(item)) } } }.firstOrNull { answered -> answered } == true
+
+/**
+ * The probe's answer, or false after [timeoutMs]. It runs in this scope, not the caller's: a blocking HTTP call
+ * ignores cancellation until its own timeouts (a minute on desktop), and the caller would wait for it.
+ */
+internal suspend fun CoroutineScope.answersWithin(timeoutMs: Long, probe: suspend () -> Boolean): Boolean {
+    val answer = async { runCatching { probe() }.getOrDefault(false) }
+    return try {
+        withTimeoutOrNull(timeoutMs) { answer.await() } ?: false
+    } finally {
+        answer.cancel()
+    }
+}
 
 object NetworkStatusRepository {
     private const val REQUEST_TIMEOUT_MS = 4_500L
     private const val FOREGROUND_REFRESH_DELAY_MS = 6_000L
     private const val FOREGROUND_FAILURE_CONFIRM_DELAY_MS = 2_000L
-    private const val PUBLIC_PROBE_PRIMARY = "https://www.gstatic.com/generate_204"
-    private const val PUBLIC_PROBE_FALLBACK = "https://cloudflare.com/cdn-cgi/trace"
+    private val PUBLIC_PROBES = listOf(
+        "https://www.gstatic.com/generate_204",
+        "https://cloudflare.com/cdn-cgi/trace",
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _uiState = MutableStateFlow(NetworkStatusUiState())
@@ -127,14 +160,14 @@ object NetworkStatusRepository {
     }
 
     private suspend fun runProbe(confirmFailures: Boolean) {
-        if (_uiState.value.condition == NetworkCondition.Unknown) {
-            _uiState.value = NetworkStatusUiState(condition = NetworkCondition.Checking)
-        }
-
         val previousCondition = _uiState.value.condition
+        val linkDown = isNetworkLinkDown()
+        _uiState.value = NetworkStatusUiState(condition = conditionWhileProbing(previousCondition, linkDown))
+
         var nextCondition = probeCondition()
         if (
             confirmFailures &&
+            !linkDown &&
             previousCondition == NetworkCondition.Online &&
             nextCondition.isOfflineLike()
         ) {
@@ -158,25 +191,20 @@ object NetworkStatusRepository {
         )
 
     private suspend fun probePublicInternet(): Boolean =
-        probeReachable(PUBLIC_PROBE_PRIMARY) || probeReachable(PUBLIC_PROBE_FALLBACK)
+        PUBLIC_PROBES.anyAnswers { url -> probeReachable(url) }
 
     private suspend fun probeReachable(
         url: String,
         headers: Map<String, String> = emptyMap(),
-    ): Boolean {
-        val response = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
-            runCatching {
-                httpRequestRaw(
-                    method = "GET",
-                    url = url,
-                    headers = headers,
-                    body = "",
-                )
-            }.getOrNull()
-        } ?: return false
-
-        return response.status in 100..599
-    }
+    ): Boolean =
+        scope.answersWithin(REQUEST_TIMEOUT_MS) {
+            httpRequestRaw(
+                method = "GET",
+                url = url,
+                headers = headers,
+                body = "",
+            ).status in 100..599
+        }
 
     private fun NetworkCondition.isOfflineLike(): Boolean =
         this == NetworkCondition.NoInternet || this == NetworkCondition.ServersUnreachable
