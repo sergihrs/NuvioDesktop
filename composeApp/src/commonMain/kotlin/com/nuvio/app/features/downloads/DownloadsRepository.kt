@@ -103,6 +103,12 @@ object DownloadsRepository {
         }
     }
 
+    /** The saved copy of an artwork URL from any download, so the image shows offline. */
+    fun localArtworkUri(url: String): String? {
+        ensureLoaded()
+        return _uiState.value.items.firstNotNullOfOrNull { it.localArtworkUri(url) }
+    }
+
     fun playableLocalFileUri(item: DownloadItem): String? {
         ensureLoaded()
         if (item.status != DownloadStatus.Completed) return null
