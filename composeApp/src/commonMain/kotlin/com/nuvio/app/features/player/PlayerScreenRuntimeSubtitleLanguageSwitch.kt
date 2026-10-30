@@ -13,7 +13,8 @@ import org.jetbrains.compose.resources.getString
 // user's own ones (the preferred subtitle languages), for example German and English while learning
 // German. Pressing it again returns to exactly the subtitle and delay shown before. Switches are
 // not saved as the item's subtitle preference: they are a quick look, the panel stays the way to
-// change the subtitle for good.
+// change the subtitle for good. Forced and signs/songs tracks only cover part of the dialogue:
+// the switch never shows them and treats one that is shown like no subtitle.
 
 internal sealed interface SubtitleChoice {
     data object Off : SubtitleChoice
@@ -71,6 +72,12 @@ private val PlayerScreenRuntime.shownSubtitleTrack: SubtitleTrack?
         subtitleTracks.firstOrNull { it.index == selectedSubtitleIndex } ?: subtitleTracks.firstOrNull { it.isSelected }
     }
 
+/** A forced or signs/songs subtitle is shown: only part of the dialogue has text. */
+private val PlayerScreenRuntime.showsPartialSubtitle: Boolean
+    get() = selectedAddonSubtitle?.let(::addonSubtitleIsForced)
+        ?: shownSubtitleTrack?.let { !it.isFullSubtitleTrack() }
+        ?: false
+
 private val PlayerScreenRuntime.shownSubtitleChoice: SubtitleChoice
     get() = selectedAddonSubtitle?.let { SubtitleChoice.Addon(it.selectionKey) }
         ?: shownSubtitleTrack?.let { SubtitleChoice.BuiltIn(it.index) }
@@ -103,7 +110,7 @@ internal fun PlayerScreenRuntime.switchSubtitleLanguage() {
         return
     }
 
-    val shownLanguage = selectedAddonSubtitle?.language ?: shownSubtitleTrack?.language
+    val shownLanguage = if (showsPartialSubtitle) null else selectedAddonSubtitle?.language ?: shownSubtitleTrack?.language
     val targetLanguages = subtitleSwitchTargetLanguages(shownLanguage, spokenLanguage, ownSubtitleLanguages)
     val target = targetLanguages.firstNotNullOfOrNull { language ->
         findSubtitleForLanguageSwitch(subtitleTracks, addonSubtitles, language)
@@ -117,12 +124,17 @@ internal fun PlayerScreenRuntime.switchSubtitleLanguage() {
         }
         return
     }
-    subtitleLanguageSwitch = SubtitleLanguageSwitch(
-        playbackIdentity = activePlaybackIdentity,
-        shown = target,
-        previous = shown,
-        previousDelayMs = subtitleDelayMs,
-    )
+    // Coming from a partial subtitle there is nothing to return to: the next switch picks a full one.
+    subtitleLanguageSwitch = if (showsPartialSubtitle) {
+        null
+    } else {
+        SubtitleLanguageSwitch(
+            playbackIdentity = activePlaybackIdentity,
+            shown = target,
+            previous = shown,
+            previousDelayMs = subtitleDelayMs,
+        )
+    }
     // Built-in and hash-matched subtitles are timed for this file; any other one starts without a
     // delay and AutoSync (when on) lines it up with a built-in track of any language.
     showSubtitleChoice(target, autoSync = true)
@@ -144,8 +156,9 @@ private fun PlayerScreenRuntime.showSubtitleChoice(choice: SubtitleChoice, autoS
         is SubtitleChoice.BuiltIn -> showBuiltInSubtitleTrack(choice.index)
         is SubtitleChoice.Addon -> {
             val subtitle = addonSubtitles.findSelectedAddon(choice.selectionKey) ?: return hideSubtitles()
-            if (autoSync && !subtitle.isVideoHashMatch) {
-                // Like a pick in the panel: AutoSync loads it and syncs it when that setting is on.
+            if (autoSync) {
+                // Like a pick in the panel: AutoSync loads it and, unless it is an exact match, syncs
+                // it when that setting is on.
                 selectedAddonSubtitleId = subtitle.selectionKey
                 selectedSubtitleIndex = -1
                 useCustomSubtitles = true

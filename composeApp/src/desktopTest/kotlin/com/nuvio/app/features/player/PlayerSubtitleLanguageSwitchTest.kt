@@ -115,6 +115,30 @@ class PlayerSubtitleLanguageSwitchTest {
     }
 
     @Test
+    fun aForcedSubtitleIsNeverReturnedTo() {
+        // The user's case: the remembered pick was the forced German track.
+        val controller = RecordingController(
+            subtitleTracks = listOf(
+                SubtitleTrack(index = 0, id = "1", label = "Forced", language = "ger", isForced = true),
+                SubtitleTrack(index = 1, id = "2", label = "English", language = "eng"),
+            ),
+        )
+        val runtime = runtime(controller).apply {
+            addonSubtitles = listOf(addon("https://subs.example/de-forced.srt", "ger").copy(id = "forced-de"), addon("https://subs.example/de.srt", "ger"))
+            refreshTracks()
+            selectedSubtitleIndex = 0
+        }
+        controller.calls.clear()
+
+        runtime.switchSubtitleLanguage()
+        assertEquals(1, runtime.selectedSubtitleIndex)
+        runtime.switchSubtitleLanguage()
+
+        assertEquals(listOf("select 1", "uri https://subs.example/de.srt"), controller.calls)
+        assertEquals("https://subs.example/de.srt", runtime.selectedAddonSubtitleId)
+    }
+
+    @Test
     fun aPickInBetweenStartsANewSwitch() {
         val controller = RecordingController(
             subtitleTracks = listOf(
