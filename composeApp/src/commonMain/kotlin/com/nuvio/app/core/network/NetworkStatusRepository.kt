@@ -55,6 +55,21 @@ fun NetworkCondition.messageForEmptyState(): String =
         else -> stringResource(Res.string.network_please_check_connection)
     }
 
+/**
+ * NoInternet when the public probes fail, else ServersUnreachable when Nuvio servers are configured and
+ * none answers, else Online. A build or setup without servers has none to be unreachable.
+ */
+internal suspend fun resolveNetworkCondition(
+    probeInternet: suspend () -> Boolean,
+    serverUrls: List<String>,
+    probeServer: suspend (String) -> Boolean,
+): NetworkCondition =
+    when {
+        !probeInternet() -> NetworkCondition.NoInternet
+        serverUrls.isNotEmpty() && serverUrls.none { url -> probeServer(url) } -> NetworkCondition.ServersUnreachable
+        else -> NetworkCondition.Online
+    }
+
 object NetworkStatusRepository {
     private const val REQUEST_TIMEOUT_MS = 4_500L
     private const val FOREGROUND_REFRESH_DELAY_MS = 6_000L
@@ -130,24 +145,17 @@ object NetworkStatusRepository {
         _uiState.value = NetworkStatusUiState(condition = nextCondition)
     }
 
-    private suspend fun probeCondition(): NetworkCondition {
-        val internetReachable = probePublicInternet()
-        if (!internetReachable) {
-            return NetworkCondition.NoInternet
-        }
-
-        val supabaseReachable = SupabaseEndpointConfig.restEndpointUrls().any { url ->
-            probeReachable(
-                url = url,
-                headers = mapOf("apikey" to ServerConfigurationRepository.active.value.publishableKey),
-            )
-        }
-        if (!supabaseReachable) {
-            return NetworkCondition.ServersUnreachable
-        }
-
-        return NetworkCondition.Online
-    }
+    private suspend fun probeCondition(): NetworkCondition =
+        resolveNetworkCondition(
+            probeInternet = ::probePublicInternet,
+            serverUrls = SupabaseEndpointConfig.restEndpointUrls(),
+            probeServer = { url ->
+                probeReachable(
+                    url = url,
+                    headers = mapOf("apikey" to ServerConfigurationRepository.active.value.publishableKey),
+                )
+            },
+        )
 
     private suspend fun probePublicInternet(): Boolean =
         probeReachable(PUBLIC_PROBE_PRIMARY) || probeReachable(PUBLIC_PROBE_FALLBACK)
