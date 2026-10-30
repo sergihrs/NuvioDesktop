@@ -2,7 +2,9 @@ package com.nuvio.app.features.downloads
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
+import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +46,7 @@ import platform.posix.FILE
 import platform.posix.fclose
 import platform.posix.fflush
 import platform.posix.fopen
+import platform.posix.fread
 import platform.posix.fwrite
 
 private const val DOWNLOAD_REQUEST_TIMEOUT_SECONDS = 60.0
@@ -187,6 +190,19 @@ internal actual object DownloadsPlatformDownloader {
             NSURL.fileURLWithPath(currentPath).absoluteString ?: "file://$currentPath"
         } else {
             null
+        }
+    }
+
+    actual fun readFileStart(localFileUri: String, maxBytes: Int): ByteArray? {
+        val file = localFileUri.toLocalPath()?.let { fopen(it, "rb") } ?: return null
+        return try {
+            val buffer = ByteArray(maxBytes)
+            val read = buffer.usePinned { pinned ->
+                fread(pinned.addressOf(0), 1.convert(), maxBytes.convert(), file)
+            }
+            buffer.copyOf(read.toInt())
+        } finally {
+            fclose(file)
         }
     }
 

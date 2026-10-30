@@ -31,5 +31,8 @@ internal expect object DownloadsPlatformDownloader {
 
     fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String?
 
+    /** Up to [maxBytes] from the start of a downloaded file, or null when it can't be read. */
+    fun readFileStart(localFileUri: String, maxBytes: Int): ByteArray?
+
     fun openDownloadsDirectory(): Boolean
 }

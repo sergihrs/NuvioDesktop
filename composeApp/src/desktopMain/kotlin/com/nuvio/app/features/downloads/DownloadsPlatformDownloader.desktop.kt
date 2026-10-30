@@ -108,6 +108,9 @@ internal actual object DownloadsPlatformDownloader {
         return File(downloadsDir, fileName).takeIf { it.exists() }?.toURI()?.toString()
     }
 
+    actual fun readFileStart(localFileUri: String, maxBytes: Int): ByteArray? =
+        runCatching { localFileUri.toLocalFileOrNull()?.inputStream()?.use { it.readNBytes(maxBytes) } }.getOrNull()
+
     actual fun openDownloadsDirectory(): Boolean {
         val directory = downloadsDir
         val desktop = runCatching { Desktop.getDesktop() }.getOrNull()

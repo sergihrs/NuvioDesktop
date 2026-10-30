@@ -419,7 +419,7 @@ private fun DownloadRow(
                 )
             }
             Text(
-                text = downloadStatusText(item),
+                text = listOfNotNull(downloadStatusText(item), downloadLanguagesText(item)).joinToString(" • "),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -552,6 +552,16 @@ internal fun downloadStatusText(item: DownloadItem): String {
         DownloadStatus.Failed -> item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
     }
 }
+
+/** The languages of a finished download's audio tracks and saved subtitles, e.g. "Audio DE, EN • Subs EN". */
+@Composable
+private fun downloadLanguagesText(item: DownloadItem): String? =
+    listOfNotNull(
+        item.audioLanguages?.languageCodes()?.let { stringResource(Res.string.downloads_audio_languages, it) },
+        item.savedSubtitleLanguages?.languageCodes()?.let { stringResource(Res.string.downloads_subtitle_languages, it) },
+    ).takeIf { it.isNotEmpty() }?.joinToString(" • ")
+
+private fun List<String>.languageCodes(): String? = takeIf { it.isNotEmpty() }?.joinToString(", ") { it.uppercase() }
 
 private fun formatBytes(bytes: Long): String {
     if (bytes <= 0L) return "0 ${localizedByteUnit("B")}"
