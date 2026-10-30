@@ -155,6 +155,9 @@ internal fun PlayerScreenRuntime.rememberedReleaseSubtitleChoice(): PersistedRel
 
 internal fun PlayerScreenRuntime.restorePersistedTrackPreferenceIfNeeded(): Boolean {
     if (trackPreferenceRestoreApplied) return true
+    // A pending carry-over describes the selection playing right now; it wins over the stored
+    // preference (same ordering as NuvioTV).
+    if (pendingEngineSwitchTrackPreference?.sourceIdentity == activePlaybackIdentity) return true
     val preference = PlayerTrackPreferenceStorage.load(parentMetaId)
     val remembered = rememberedReleaseSubtitleChoice()?.takeIf { it.subtitleType != null }
     if (preference == null && remembered == null) {
@@ -345,6 +348,9 @@ internal fun PlayerScreenRuntime.refreshTracks() {
     if (subtitlePreferenceReady && (preferredAudioSelectionApplied || audioTracks.isEmpty())) {
         tryAutoSelectPreferredSubtitleFromAvailableTracks(preferredAudioTargets)
     }
+
+    // The engine may have just switched: restore the selection captured before the switch.
+    applyPendingEngineSwitchTrackPreference()
 }
 
 // Automatic subtitle selection, used when there is no remembered or restored choice:
