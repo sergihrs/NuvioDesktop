@@ -26,11 +26,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlin.math.absoluteValue
 import kotlin.random.Random
 
@@ -92,40 +97,25 @@ object HomeRepository {
                 putAll(cachedSections)
             }
             var firstErrorMessage: String? = null
-            var batchIndex = 0
 
-            prioritizedRequests.chunked(HOME_CATALOG_FETCH_BATCH_SIZE).forEach { batch ->
-                if (activeRequestKey != requestKey) return@launch
-                val results = batch.map { request ->
-                    async {
-                        request to runCatching {
-                            request.toSection(forceRefresh = force)
-                        }
-                    }
-                }.awaitAll()
-
-                if (activeRequestKey != requestKey) return@launch
-
-                results.mapNotNull { (request, result) ->
-                    result.getOrNull()?.let { section -> request.cacheKey to section }
-                }.forEach { (cacheKey, section) ->
-                    loadedSections[cacheKey] = section
+            // Each row shows as soon as its catalog arrives instead of waiting for slower ones.
+            prioritizedRequests
+                .fetchAsCompleted(HOME_CATALOG_FETCH_CONCURRENCY) { request ->
+                    request.toSection(forceRefresh = force)
                 }
-                if (firstErrorMessage == null) {
-                    firstErrorMessage = results.firstNotNullOfOrNull { (_, result) ->
-                        result.exceptionOrNull()?.message
+                .takeWhile { activeRequestKey == requestKey }
+                .collect { (request, result) ->
+                    result.onSuccess { section -> loadedSections[request.cacheKey] = section }
+                    if (firstErrorMessage == null) {
+                        firstErrorMessage = result.exceptionOrNull()?.message
                     }
-                }
-                cachedSections = loadedSections.toMap()
-                lastErrorMessage = firstErrorMessage
-                if (batchIndex == 0 || (batchIndex + 1) % HOME_CATALOG_PUBLISH_INTERVAL == 0) {
+                    cachedSections = loadedSections.toMap()
+                    lastErrorMessage = firstErrorMessage
                     publishCurrentState(
                         isLoading = true,
                         requestKey = requestKey,
                     )
                 }
-                batchIndex++
-            }
 
             if (activeRequestKey != requestKey) return@launch
 
@@ -493,11 +483,25 @@ object HomeRepository {
 private const val HOME_HERO_ITEM_LIMIT = 8
 private const val HOME_COLLECTION_HERO_SOURCE_LIMIT = 6
 private const val HOME_COLLECTION_HERO_SOURCE_ITEM_LIMIT = 8
-private const val HOME_CATALOG_FETCH_BATCH_SIZE = 4
+private const val HOME_CATALOG_FETCH_CONCURRENCY = 4
 private const val HOME_CATALOG_PREVIEW_FETCH_LIMIT = 18
 private const val DESKTOP_HOME_CATALOG_PREVIEW_FETCH_LIMIT = 64
 private const val DESKTOP_HOME_CATALOG_PREVIEW_MAX_PAGES = 4
-private const val HOME_CATALOG_PUBLISH_INTERVAL = 2
+
+/** Fetches every request, at most [concurrency] at a time in list order, and emits each result once it is ready. */
+internal fun <T, R> List<T>.fetchAsCompleted(
+    concurrency: Int,
+    fetch: suspend (T) -> R,
+): Flow<Pair<T, Result<R>>> =
+    channelFlow {
+        val permits = Semaphore(concurrency)
+        forEach { request ->
+            launch {
+                val result = permits.withPermit { runCatching { fetch(request) } }
+                send(request to result)
+            }
+        }
+    }
 
 private fun prioritizeDefinitions(
     definitions: List<HomeCatalogDefinition>,
