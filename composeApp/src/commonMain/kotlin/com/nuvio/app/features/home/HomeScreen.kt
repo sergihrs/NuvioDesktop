@@ -27,6 +27,7 @@ import com.nuvio.app.AppScreenTab
 import com.nuvio.app.isDesktop
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
+import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.core.network.NetworkCondition
 import com.nuvio.app.core.network.NetworkStatusRepository
 import com.nuvio.app.core.ui.LocalNuvioBottomNavigationOverlayPadding
@@ -53,9 +54,11 @@ import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.details.SeriesPrimaryAction
 import com.nuvio.app.features.details.seriesPrimaryAction
+import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.home.components.HomeCatalogRowSection
 import com.nuvio.app.features.home.components.HomeContinueWatchingSection
 import com.nuvio.app.features.home.components.HomeEmptyStateCard
+import com.nuvio.app.features.home.components.HomeOfflineCard
 import com.nuvio.app.features.home.components.HomeHeroReservedSpace
 import com.nuvio.app.features.home.components.HomeHeroSection
 import com.nuvio.app.features.home.components.HomeSkeletonHero
@@ -132,6 +135,7 @@ fun HomeScreen(
     continueWatchingDisintegrationRequest: DisintegrationRequest<String>? = null,
     onFolderClick: ((collectionId: String, folderId: String) -> Unit)? = null,
     onFirstCatalogRendered: (() -> Unit)? = null,
+    onOpenDownloads: (() -> Unit)? = null,
 ) {
     LaunchedEffect(Unit) {
         withContext(Dispatchers.Default) {
@@ -208,7 +212,12 @@ fun HomeScreen(
             NetworkCondition.Online -> {
                 if (observedOfflineState) {
                     observedOfflineState = false
-                    HomeRepository.refresh(addonsUiState.addons.enabledAddons(), force = true)
+                    val activeAddons = addonsUiState.addons.enabledAddons()
+                    // Manifests that failed offline load now; their rows follow once they arrive.
+                    activeAddons
+                        .filter { addon -> addon.manifest == null }
+                        .forEach { addon -> AddonRepository.refreshAddon(addon.manifestUrl) }
+                    HomeRepository.refresh(activeAddons, force = true)
                 }
             }
 
@@ -565,6 +574,23 @@ fun HomeScreen(
         )
     }
     val hasContinueWatchingRows = continueWatchingItems.isNotEmpty() || upcomingItems.isNotEmpty()
+    val isOffline = networkStatusUiState.condition == NetworkCondition.NoInternet
+    val downloadsUiState by DownloadsRepository.uiState.collectAsStateWithLifecycle()
+    // Offline only downloaded titles can play, so Continue Watching keeps just those.
+    val offlineContinueWatchingItems = remember(isOffline, continueWatchingItems, downloadsUiState.items) {
+        if (!isOffline || !AppFeaturePolicy.downloadsEnabled) {
+            emptyList()
+        } else {
+            continueWatchingItems.filter { item ->
+                DownloadsRepository.findPlayableDownload(
+                    parentMetaId = item.parentMetaId,
+                    seasonNumber = item.seasonNumber,
+                    episodeNumber = item.episodeNumber,
+                    videoId = item.videoId,
+                ) != null
+            }
+        }
+    }
 
     LaunchedEffect(activeProfileId) {
         hasUserScrolledContinueWatching = false
@@ -916,7 +942,7 @@ fun HomeScreen(
         }
     }
     val hasRenderableHomeRows = homeUiState.sections.isNotEmpty() || hasRenderableCollectionRows
-    val showHeroSlot = shouldShowHomeHeroSlot(
+    val showHeroSlot = !isOffline && shouldShowHomeHeroSlot(
         heroEnabled = homeSettingsUiState.heroEnabled,
         hasHeroItems = homeUiState.heroItems.isNotEmpty(),
         isResolvingHeroSources = isResolvingHeroSources,
@@ -1039,6 +1065,31 @@ fun HomeScreen(
             }
 
             when {
+                isOffline -> {
+                    item(key = "home_offline", contentType = "empty") {
+                        HomeOfflineCard(
+                            modifier = Modifier.padding(
+                                horizontal = if (isDesktop) homeSectionPadding else 16.dp,
+                            ).padding(bottom = 12.dp),
+                            onOpenDownloads = onOpenDownloads,
+                            onRetry = { NetworkStatusRepository.requestRefresh(force = true) },
+                        )
+                    }
+                    homeContinueWatchingSections(
+                        preferences = continueWatchingPreferences,
+                        continueWatchingItems = offlineContinueWatchingItems,
+                        upcomingItems = emptyList(),
+                        dataSourceKey = effectiveWatchProgressSource,
+                        sectionPadding = homeSectionPadding,
+                        layout = continueWatchingLayout,
+                        continueWatchingListState = continueWatchingListState,
+                        upcomingListState = upcomingListState,
+                        onItemClick = onContinueWatchingClick,
+                        onItemLongPress = onContinueWatchingLongPress,
+                        disintegrationRequest = continueWatchingDisintegrationRequest,
+                    )
+                }
+
                 isInitialHomeContentLoading -> {
                     homeContinueWatchingSections(
                         preferences = continueWatchingPreferences,

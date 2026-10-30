@@ -195,6 +195,7 @@ internal data class AppTabActions(
     val onRequestedSettingsPageConsumed: () -> Unit = {},
     val onLibraryDownloadsRequestConsumed: () -> Unit = {},
     val onInitialHomeContentRendered: () -> Unit = {},
+    val onOpenDownloads: (() -> Unit)? = null,
 )
 
 @Composable
@@ -253,6 +254,7 @@ internal fun AppTabHost(
                         continueWatchingDisintegrationRequest = state.continueWatchingDisintegrationRequest,
                         onFolderClick = actions.onFolderClick,
                         onFirstCatalogRendered = actions.onInitialHomeContentRendered,
+                        onOpenDownloads = actions.onOpenDownloads,
                     )
                 }
             }

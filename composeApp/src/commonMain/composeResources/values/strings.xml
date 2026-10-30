@@ -1680,6 +1680,8 @@
     <string name="home_empty_no_rows_message">Your enabled addons do not provide catalogs that can be shown on Home.</string>
     <string name="home_empty_no_rows_title">No Home content available</string>
     <string name="home_load_failed_title">Couldn’t load Home</string>
+    <string name="home_offline_message">Downloaded titles still play. Home loads again when you’re back online.</string>
+    <string name="home_offline_open_downloads">Open Downloads</string>
     <string name="home_view_details">View Details</string>
     <string name="meta_section_actions_description">Play and save controls.</string>
     <string name="meta_section_actions_title">Actions</string>

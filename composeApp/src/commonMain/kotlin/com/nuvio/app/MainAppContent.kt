@@ -194,6 +194,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -565,7 +566,10 @@ internal fun MainAppContent(
         if (!ownsAppRuntime) return@LaunchedEffect
         NetworkStatusRepository.ensureStarted()
         EpisodeReleaseNotificationsRepository.refreshAsync()
-        kotlinx.coroutines.delay(5_000)
+        // Home shows once its first catalog renders; offline none will, so show it as soon as that is known.
+        withTimeoutOrNull(5_000) {
+            NetworkStatusRepository.uiState.first { it.condition == NetworkCondition.NoInternet }
+        }
         initialHomeReady = true
     }
 
@@ -1541,6 +1545,7 @@ internal fun MainAppContent(
                                     libraryDownloadsRequested = false
                                 },
                                 onInitialHomeContentRendered = { initialHomeReady = true },
+                                onOpenDownloads = if (AppFeaturePolicy.downloadsEnabled) ::openLibraryDownloads else null,
                             )
                         },
                         onBack = {
