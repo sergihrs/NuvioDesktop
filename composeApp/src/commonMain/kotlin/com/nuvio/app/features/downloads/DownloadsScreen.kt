@@ -441,6 +441,7 @@ private fun DownloadRow(
             }
         }
 
+        val actionTint = MaterialTheme.nuvio.colors.textPrimary
         Row(
             modifier = Modifier.padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -451,6 +452,7 @@ private fun DownloadRow(
                         Icon(
                             imageVector = Icons.Rounded.Pause,
                             contentDescription = stringResource(Res.string.compose_action_pause),
+                            tint = actionTint,
                         )
                     }
                 }
@@ -459,6 +461,7 @@ private fun DownloadRow(
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = stringResource(Res.string.action_resume),
+                            tint = actionTint,
                         )
                     }
                 }
@@ -467,6 +470,7 @@ private fun DownloadRow(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = stringResource(Res.string.action_retry),
+                            tint = actionTint,
                         )
                     }
                 }
@@ -475,6 +479,7 @@ private fun DownloadRow(
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = stringResource(Res.string.action_play),
+                            tint = actionTint,
                         )
                     }
                 }
@@ -483,6 +488,7 @@ private fun DownloadRow(
                 Icon(
                     imageVector = Icons.Rounded.Delete,
                     contentDescription = stringResource(Res.string.action_delete),
+                    tint = actionTint,
                 )
             }
         }
