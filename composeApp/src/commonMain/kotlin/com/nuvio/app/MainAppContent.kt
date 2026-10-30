@@ -347,10 +347,6 @@ internal fun MainAppContent(
         WatchedRepository.uiState
     }.collectAsStateWithLifecycle()
     val fullyWatchedSeriesKeys by WatchedRepository.fullyWatchedSeriesKeys.collectAsStateWithLifecycle()
-    val downloadsUiState by remember {
-        DownloadsRepository.ensureLoaded()
-        DownloadsRepository.uiState
-    }.collectAsStateWithLifecycle()
     val networkStatusUiState by remember {
         NetworkStatusRepository.uiState
     }.collectAsStateWithLifecycle()
@@ -393,8 +389,6 @@ internal fun MainAppContent(
     var initialHomeReady by rememberSaveable(ownsAppRuntime, appContentGeneration) {
         mutableStateOf(!ownsAppRuntime)
     }
-    var offlineLaunchRouteHandled by rememberSaveable { mutableStateOf(false) }
-    var networkToastBaselineReady by rememberSaveable { mutableStateOf(false) }
     var lastNetworkToastCondition by rememberSaveable { mutableStateOf(NetworkCondition.Unknown.name) }
     var watchSourceReconnectPending by remember { mutableStateOf(false) }
     val homeCatalogRefreshKey = remember(addonsUiState.addons) {
@@ -576,12 +570,6 @@ internal fun MainAppContent(
     LaunchedEffect(networkStatusUiState.condition) {
         if (!ownsAppRuntime) return@LaunchedEffect
         val condition = networkStatusUiState.condition
-        if (!networkToastBaselineReady) {
-            networkToastBaselineReady = true
-            lastNetworkToastCondition = condition.name
-            return@LaunchedEffect
-        }
-
         val previousConditionName = lastNetworkToastCondition
         if (previousConditionName == condition.name) return@LaunchedEffect
 
@@ -646,40 +634,6 @@ internal fun MainAppContent(
             NetworkCondition.Unknown,
             NetworkCondition.Checking,
             -> Unit
-        }
-    }
-
-    LaunchedEffect(
-        initialHomeReady,
-        offlineLaunchRouteHandled,
-        networkStatusUiState.condition,
-        downloadsUiState.completedItems,
-    ) {
-        if (!ownsAppRuntime) return@LaunchedEffect
-        if (!initialHomeReady || offlineLaunchRouteHandled) return@LaunchedEffect
-
-        when (networkStatusUiState.condition) {
-            NetworkCondition.Unknown,
-            NetworkCondition.Checking,
-            -> return@LaunchedEffect
-
-            NetworkCondition.Online -> {
-                offlineLaunchRouteHandled = true
-            }
-
-            NetworkCondition.NoInternet,
-            NetworkCondition.ServersUnreachable,
-            -> {
-                offlineLaunchRouteHandled = true
-                if (!AppFeaturePolicy.downloadsEnabled) return@LaunchedEffect
-                val hasPlayableDownload = downloadsUiState.completedItems.any {
-                    DownloadsRepository.playableLocalFileUri(it) != null
-                }
-                // Only from the tabs: a page opened meanwhile (e.g. by a deep link) stays open.
-                if (hasPlayableDownload && navController.currentRoute is TabsRoute) {
-                    openLibraryDownloads()
-                }
-            }
         }
     }
 
