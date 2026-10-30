@@ -21,14 +21,17 @@ class PlayerSubtitleLanguageSwitchTest {
 
     @Test
     fun targetIsTheOwnLanguageUnlessItIsShownThenTheSpokenOne() {
-        assertEquals("en", subtitleSwitchTargetLanguage(shownLanguage = "ger", spokenLanguage = "de", ownLanguage = "en"))
-        assertEquals("en", subtitleSwitchTargetLanguage(shownLanguage = null, spokenLanguage = "de", ownLanguage = "en"))
-        assertEquals("de", subtitleSwitchTargetLanguage(shownLanguage = "eng", spokenLanguage = "de", ownLanguage = "en"))
+        // Device language en-US with Spanish as the secondary preference.
+        val own = listOf("en-us", "en", "es")
+        assertEquals(own, subtitleSwitchTargetLanguages(shownLanguage = "ger", spokenLanguage = "de", ownLanguages = own))
+        assertEquals(own, subtitleSwitchTargetLanguages(shownLanguage = null, spokenLanguage = "de", ownLanguages = own))
+        assertEquals(listOf("de"), subtitleSwitchTargetLanguages(shownLanguage = "eng", spokenLanguage = "de", ownLanguages = own))
+        assertEquals(listOf("de"), subtitleSwitchTargetLanguages(shownLanguage = "spa", spokenLanguage = "de", ownLanguages = own))
         // An English film with English subtitles has nothing to switch to.
-        assertNull(subtitleSwitchTargetLanguage(shownLanguage = "eng", spokenLanguage = "en", ownLanguage = "en"))
-        // Without an own language the spoken one is the only target.
-        assertEquals("de", subtitleSwitchTargetLanguage(shownLanguage = null, spokenLanguage = "de", ownLanguage = null))
-        assertNull(subtitleSwitchTargetLanguage(shownLanguage = "de", spokenLanguage = "de", ownLanguage = null))
+        assertEquals(emptyList(), subtitleSwitchTargetLanguages(shownLanguage = "eng", spokenLanguage = "en", ownLanguages = own))
+        // Without own languages the spoken one is the only target.
+        assertEquals(listOf("de"), subtitleSwitchTargetLanguages(shownLanguage = null, spokenLanguage = "de", ownLanguages = emptyList()))
+        assertEquals(emptyList(), subtitleSwitchTargetLanguages(shownLanguage = "de", spokenLanguage = "de", ownLanguages = emptyList()))
     }
 
     @Test
@@ -187,7 +190,7 @@ class PlayerSubtitleLanguageSwitchTest {
         // Subtitles stay off on their own; English is the user's language, German is spoken.
         playerSettingsUiState = PlayerSettingsUiState(
             preferredSubtitleLanguage = SubtitleLanguageOption.NONE,
-            secondaryPreferredSubtitleLanguage = "en",
+            secondaryPreferredSubtitleLanguage = "en-US",
         )
         playbackSnapshot = PlayerPlaybackSnapshot(isLoading = false)
         playerController = controller

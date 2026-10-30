@@ -10,7 +10,7 @@ import nuvio.composeapp.generated.resources.compose_player_subtitles
 import org.jetbrains.compose.resources.getString
 
 // The language switch (desktop key J) flips the subtitles between the spoken language and the
-// user's own one (the preferred subtitle language), for example German and English while learning
+// user's own ones (the preferred subtitle languages), for example German and English while learning
 // German. Pressing it again returns to exactly the subtitle and delay shown before. Switches are
 // not saved as the item's subtitle preference: they are a quick look, the panel stays the way to
 // change the subtitle for good.
@@ -30,18 +30,19 @@ internal data class SubtitleLanguageSwitch(
 )
 
 /**
- * The language to switch to: the spoken one while the user's own language is shown, otherwise
- * the user's own one. Null when there is no other language to show.
+ * The languages to switch to, best first: the spoken one while one of the user's own languages is
+ * shown, otherwise the user's own ones (the spoken one when there are none).
  */
-internal fun subtitleSwitchTargetLanguage(
+internal fun subtitleSwitchTargetLanguages(
     shownLanguage: String?,
     spokenLanguage: String?,
-    ownLanguage: String?,
-): String? {
-    fun String?.shows(language: String?) =
-        this != null && language != null && SubtitleLanguageMatching.matchesLanguageCode(this, language)
-    val target = if (shownLanguage.shows(ownLanguage)) spokenLanguage else ownLanguage ?: spokenLanguage
-    return target?.takeUnless { shownLanguage.shows(it) }
+    ownLanguages: List<String>,
+): List<String> {
+    fun String?.isIn(language: String) =
+        this != null && SubtitleLanguageMatching.matchesLanguageCode(this, language)
+    val showsOwn = ownLanguages.any { shownLanguage.isIn(it) }
+    val targets = if (showsOwn) listOfNotNull(spokenLanguage) else ownLanguages.ifEmpty { listOfNotNull(spokenLanguage) }
+    return targets.filterNot { target -> shownLanguage.isIn(target) || (showsOwn && ownLanguages.any { target.isIn(it) }) }
 }
 
 /**
@@ -83,12 +84,13 @@ private val PlayerScreenRuntime.spokenLanguage: String?
         }
         ?: contentLanguage
 
-private val PlayerScreenRuntime.ownSubtitleLanguage: String?
+/** The preferred subtitle languages, each followed by its base language (en-us, then en). */
+private val PlayerScreenRuntime.ownSubtitleLanguages: List<String>
     get() = resolvePreferredSubtitleLanguageTargets(
         preferredSubtitleLanguage = playerSettingsUiState.preferredSubtitleLanguage,
         secondaryPreferredSubtitleLanguage = playerSettingsUiState.secondaryPreferredSubtitleLanguage,
         deviceLanguages = DeviceLanguagePreferences.preferredLanguageCodes(),
-    ).firstOrNull()
+    ).flatMap { listOf(it, it.substringBefore('-')) }.distinct()
 
 internal fun PlayerScreenRuntime.switchSubtitleLanguage() {
     val shown = shownSubtitleChoice
@@ -102,12 +104,15 @@ internal fun PlayerScreenRuntime.switchSubtitleLanguage() {
     }
 
     val shownLanguage = selectedAddonSubtitle?.language ?: shownSubtitleTrack?.language
-    val targetLanguage = subtitleSwitchTargetLanguage(shownLanguage, spokenLanguage, ownSubtitleLanguage) ?: return
-    val target = findSubtitleForLanguageSwitch(subtitleTracks, addonSubtitles, targetLanguage)
+    val targetLanguages = subtitleSwitchTargetLanguages(shownLanguage, spokenLanguage, ownSubtitleLanguages)
+    val target = targetLanguages.firstNotNullOfOrNull { language ->
+        findSubtitleForLanguageSwitch(subtitleTracks, addonSubtitles, language)
+    }
     if (target == null) {
+        val missingLanguage = targetLanguages.firstOrNull() ?: return
         scope.launch {
             showPlayerNotification(
-                getString(Res.string.compose_player_subtitle_switch_missing, getLanguageLabelForCode(targetLanguage)),
+                getString(Res.string.compose_player_subtitle_switch_missing, subtitleLanguageLabel(missingLanguage)),
             )
         }
         return
@@ -142,7 +147,7 @@ private fun PlayerScreenRuntime.announceSubtitleChoice(choice: SubtitleChoice) {
     scope.launch {
         val message = when {
             track != null -> {
-                val language = track.language?.let { getLanguageLabelForCode(it) } ?: track.label
+                val language = track.language?.let { subtitleLanguageLabel(it) } ?: track.label
                 "$language · ${getString(Res.string.compose_player_built_in)}"
             }
             addon != null -> {
@@ -151,13 +156,17 @@ private fun PlayerScreenRuntime.announceSubtitleChoice(choice: SubtitleChoice) {
                 } else {
                     addon.addonName ?: addon.display
                 }
-                "${getLanguageLabelForCode(addon.language)} · $source"
+                "${subtitleLanguageLabel(addon.language)} · $source"
             }
             else -> "${getString(Res.string.compose_player_subtitles)} · ${getString(Res.string.compose_action_off)}"
         }
         showPlayerNotification(message)
     }
 }
+
+/** A regional tag without a name of its own (en-us) is named by its language (English). */
+private suspend fun subtitleLanguageLabel(code: String): String =
+    getLanguageLabelForCode(code.takeIf { languageLabelResForCode(it) != null } ?: code.substringBefore('-'))
 
 private fun PlayerScreenRuntime.showPlayerNotification(message: String) {
     playerNotificationMessage = message
