@@ -1165,6 +1165,7 @@ internal fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: 
             attachSelectedAddonSubtitleWithAutoSync(addon.url)
             syncSubtitleTrackSelection(-1)
         }
+        "switchSubtitleLanguage" -> switchSubtitleLanguage()
         "subtitleDelayDelta" -> setSubtitleDelay((subtitleDelayMs + value.toInt()).coerceIn(SUBTITLE_DELAY_MIN_MS, SUBTITLE_DELAY_MAX_MS))
         "subtitleDelayReset" -> setSubtitleDelay(0)
         "subtitleAutoSyncCapture" -> captureSubtitleAutoSyncTime()

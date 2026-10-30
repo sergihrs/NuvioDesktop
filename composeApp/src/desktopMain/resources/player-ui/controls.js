@@ -2972,7 +2972,6 @@ const shortcutCommandForEvent = event => {
     case "KeyK":
       return "keyboardToggle";
     case "ArrowLeft":
-    case "KeyJ":
       return isShift ? "keyboardFineSeekBack" : "keyboardSeekBack";
     case "ArrowRight":
     case "KeyL":
@@ -4377,6 +4376,12 @@ document.addEventListener("keydown", event => {
   if (event.shiftKey && event.code === "KeyN") {
     event.preventDefault();
     send("playNextEpisode", 0);
+    return;
+  }
+  if (event.code === "KeyJ") {
+    // Subtitles in the spoken language <-> in the user's own one, and back to exactly the one before.
+    event.preventDefault();
+    send("switchSubtitleLanguage", 0);
     return;
   }
   if (event.code === "KeyM") {

@@ -292,7 +292,7 @@ private fun PlayerScreenRuntime.markSubtitleChoiceRestored() {
     isUserExplicitSubtitleSelection = true
 }
 
-private fun PlayerScreenRuntime.showBuiltInSubtitleTrack(index: Int) {
+internal fun PlayerScreenRuntime.showBuiltInSubtitleTrack(index: Int) {
     if (useCustomSubtitles) {
         playerController?.clearExternalSubtitleAndSelect(index)
     } else {
@@ -304,7 +304,7 @@ private fun PlayerScreenRuntime.showBuiltInSubtitleTrack(index: Int) {
     useCustomSubtitles = false
 }
 
-private fun PlayerScreenRuntime.showAddonSubtitle(selectionId: String, url: String, autoSyncAtStart: Boolean = false) {
+internal fun PlayerScreenRuntime.showAddonSubtitle(selectionId: String, url: String, autoSyncAtStart: Boolean = false) {
     selectedAddonSubtitleId = selectionId
     selectedSubtitleIndex = -1
     useCustomSubtitles = true
@@ -314,7 +314,7 @@ private fun PlayerScreenRuntime.showAddonSubtitle(selectionId: String, url: Stri
     syncSubtitleTrackSelection(-1)
 }
 
-private fun PlayerScreenRuntime.hideSubtitles() {
+internal fun PlayerScreenRuntime.hideSubtitles() {
     playerController?.selectSubtitleTrack(-1)
     syncSubtitleTrackSelection(-1)
     selectedSubtitleIndex = -1

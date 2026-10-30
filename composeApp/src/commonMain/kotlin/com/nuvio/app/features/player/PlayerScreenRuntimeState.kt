@@ -254,6 +254,8 @@ internal class PlayerScreenRuntime(
     var playerControlsSubmitIntroSuccessToken by mutableStateOf(0L)
     var playerNotificationMessage by mutableStateOf("")
     var playerNotificationToken by mutableStateOf(0L)
+    /** The way back from the last subtitle language switch (key J). */
+    var subtitleLanguageSwitch: SubtitleLanguageSwitch? = null
     var episodeStreamsPanelState by mutableStateOf(EpisodeStreamsPanelState())
     var playerMetaVideos by mutableStateOf<List<MetaVideo>>(emptyList())
     var playerMeta by mutableStateOf<MetaDetails?>(null)
