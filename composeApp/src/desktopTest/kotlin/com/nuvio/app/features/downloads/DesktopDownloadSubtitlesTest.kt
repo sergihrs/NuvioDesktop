@@ -25,6 +25,7 @@ class DesktopDownloadSubtitlesTest {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/video") { it.respond("video bytes") }
         createContext("/en.srt") { it.respond(SRT) }
+        createContext("/fr.srt") { it.respond(SRT) }
         start()
     }
 
@@ -42,22 +43,7 @@ class DesktopDownloadSubtitlesTest {
 
     @Test
     fun downloadSavesSubtitlesNextToTheVideoAndRemovingItDeletesThem(): Unit = runBlocking {
-        val item = DownloadItem(
-            id = "download-1",
-            contentType = "movie",
-            parentMetaId = "tt1",
-            parentMetaType = "movie",
-            videoId = "tt1",
-            title = "Movie",
-            streamTitle = "Movie 1080p",
-            providerName = "Test",
-            sourceUrl = url("/video"),
-            sourceSubtitles = listOf(StreamSubtitle(url("/en.srt"), "en", "English")),
-            fileName = "offline-movie.mkv",
-            status = DownloadStatus.Downloading,
-            createdAtEpochMs = 0L,
-            updatedAtEpochMs = 0L,
-        )
+        val item = item().copy(sourceSubtitles = listOf(StreamSubtitle(url("/en.srt"), "en", "English")))
         val completed = CompletableDeferred<String>()
         DownloadsPlatformDownloader.start(
             request = DownloadPlatformRequest(item),
@@ -78,6 +64,42 @@ class DesktopDownloadSubtitlesTest {
         assertTrue(DownloadSubtitles.localSubtitles(localFileUri).isEmpty())
         assertTrue(File(URI(localFileUri)).parentFile.listFiles().orEmpty().isEmpty())
     }
+
+    @Test
+    fun onlyTheChosenSubtitleLanguagesAreSaved() {
+        val subtitles = listOf(
+            StreamSubtitle(url("/en.srt"), "eng", "English"),
+            StreamSubtitle(url("/fr.srt"), "fre", "French"),
+        )
+        val directory = Files.createTempDirectory("nuvio-download-languages").toFile()
+
+        fun savedLanguages(subtitleLanguages: List<String>?): List<String> = runBlocking {
+            val video = File(directory, "movie-${subtitleLanguages?.joinToString("-") ?: "all"}.mkv").toURI().toString()
+            DownloadSubtitles.prepare(item().copy(sourceSubtitles = subtitles, subtitleLanguages = subtitleLanguages), video)
+            DownloadSubtitles.localSubtitles(video).map { it.language }
+        }
+
+        assertEquals(listOf("fre"), savedLanguages(listOf("fr")))
+        assertEquals(listOf("eng", "fre"), savedLanguages(null))
+        assertEquals(emptyList(), savedLanguages(emptyList()))
+        directory.deleteRecursively()
+    }
+
+    private fun item() = DownloadItem(
+        id = "download-1",
+        contentType = "movie",
+        parentMetaId = "tt1",
+        parentMetaType = "movie",
+        videoId = "tt1",
+        title = "Movie",
+        streamTitle = "Movie 1080p",
+        providerName = "Test",
+        sourceUrl = url("/video"),
+        fileName = "offline-movie.mkv",
+        status = DownloadStatus.Downloading,
+        createdAtEpochMs = 0L,
+        updatedAtEpochMs = 0L,
+    )
 
     private fun url(path: String) = "http://127.0.0.1:${server.address.port}$path"
 
