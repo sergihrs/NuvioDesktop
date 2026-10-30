@@ -304,7 +304,7 @@ internal fun PlayerScreenRuntime.showBuiltInSubtitleTrack(index: Int) {
     useCustomSubtitles = false
 }
 
-internal fun PlayerScreenRuntime.showAddonSubtitle(selectionId: String, url: String, autoSyncAtStart: Boolean = false) {
+private fun PlayerScreenRuntime.showAddonSubtitle(selectionId: String, url: String, autoSyncAtStart: Boolean = false) {
     selectedAddonSubtitleId = selectionId
     selectedSubtitleIndex = -1
     useCustomSubtitles = true

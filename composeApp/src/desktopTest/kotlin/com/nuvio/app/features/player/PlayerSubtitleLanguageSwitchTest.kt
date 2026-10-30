@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -110,8 +111,29 @@ class PlayerSubtitleLanguageSwitchTest {
 
         assertEquals(listOf("uri https://subs.example/de.srt"), controller.calls)
         assertEquals("https://subs.example/de.srt", runtime.selectedAddonSubtitleId)
-        assertTrue(runtime.isShownByLanguageSwitch("https://subs.example/de.srt"))
+        // The spoken language is what the user watches with: AutoSync may save it.
+        assertFalse(runtime.isLanguageSwitchPeek("https://subs.example/de.srt"))
         assertNotified(runtime, "German · Test")
+    }
+
+    @Test
+    fun anOwnLanguageAddonSubtitleIsAQuickLook() {
+        val controller = RecordingController(
+            subtitleTracks = listOf(SubtitleTrack(index = 0, id = "1", label = "Deutsch", language = "ger")),
+        )
+        val runtime = runtime(controller).apply {
+            addonSubtitles = listOf(addon("https://subs.example/en.srt", "en"))
+            refreshTracks()
+            selectedSubtitleIndex = 0
+        }
+
+        runtime.switchSubtitleLanguage()
+
+        assertEquals("https://subs.example/en.srt", runtime.selectedAddonSubtitleId)
+        assertTrue(runtime.isLanguageSwitchPeek("https://subs.example/en.srt"))
+        runtime.switchSubtitleLanguage()
+        assertEquals(0, runtime.selectedSubtitleIndex)
+        assertFalse(runtime.isLanguageSwitchPeek("https://subs.example/en.srt"))
     }
 
     @Test

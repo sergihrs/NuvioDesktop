@@ -43,13 +43,13 @@ internal fun PlayerScreenRuntime.configureAutoSyncController(
     }
     controller.setAutoSyncAppliedListener { subtitleUrl, delayMs ->
         val appliedSubtitle = addonSubtitles.firstOrNull { it.url == subtitleUrl }
-        // A language switch (key J) is a quick look: its subtitle and delay are not saved.
-        val fromLanguageSwitch = isShownByLanguageSwitch(subtitleUrl)
+        // An own-language subtitle shown by the language switch (key J) is a quick look: not saved.
+        val languageSwitchPeek = isLanguageSwitchPeek(subtitleUrl)
         selectedAddonSubtitleId = appliedSubtitle?.selectionKey ?: subtitleUrl
         selectedSubtitleIndex = -1
         useCustomSubtitles = true
         preferredSubtitleSelectionApplied = true
-        if (appliedSubtitle != null && isUserExplicitSubtitleSelection && !fromLanguageSwitch) {
+        if (appliedSubtitle != null && isUserExplicitSubtitleSelection && !languageSwitchPeek) {
             persistAddonSubtitlePreference(appliedSubtitle)
         }
 
@@ -58,7 +58,7 @@ internal fun PlayerScreenRuntime.configureAutoSyncController(
             SUBTITLE_DELAY_MAX_MS,
         )
         subtitleDelayMs = appliedDelayMs
-        if (!fromLanguageSwitch) {
+        if (!languageSwitchPeek) {
             PlayerTrackPreferenceStorage.saveSubtitleDelayMs(
                 playbackSession.videoId,
                 appliedDelayMs,

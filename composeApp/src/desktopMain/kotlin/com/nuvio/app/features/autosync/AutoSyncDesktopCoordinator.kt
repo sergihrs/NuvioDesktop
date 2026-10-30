@@ -28,6 +28,12 @@ internal class DesktopAutoSyncCoordinator(
     private var appliedListener: ((subtitleUrl: String, delayMs: Int) -> Unit)? = null
     private var failureListener: ((AutoSyncFailure) -> Unit)? = null
 
+    /**
+     * What a sync of this source showed, by subtitle URL: the retimed file, or the URL itself when
+     * it was already in sync. Showing that subtitle again (key J flips back to it) skips the analysis.
+     */
+    private val syncedSubtitles = mutableMapOf<String, String>()
+
     fun wrap(controller: PlayerEngineController): PlayerEngineController =
         AutoSyncDesktopEngineController(controller, this)
 
@@ -62,14 +68,20 @@ internal class DesktopAutoSyncCoordinator(
     ) {
         cancel()
         val token = operationToken
-        base.setSubtitleUri(url)
         AutoSyncPreferencesRepository.ensureLoaded()
         if (decideAutoSyncStart(AutoSyncPreferencesRepository.preferredSubtitleAutoSyncOnStart.value) ==
             AutoSyncStartAction.ATTACH_ORIGINAL ||
             !(sourceUrl.startsWith("https://", true) || sourceUrl.startsWith("http://", true))
         ) {
+            base.setSubtitleUri(url)
             return
         }
+        syncedSubtitles[url]?.takeIf { it == url || File(it).exists() }?.let { synced ->
+            base.setSubtitleUri(synced)
+            applied(url, base)
+            return
+        }
+        base.setSubtitleUri(url)
 
         val subtitleHeaders = getExternalSubtitles().firstOrNull { it.url == url }?.headers.orEmpty()
         val subtitleLanguage = candidates.firstOrNull { it.url == url }?.language
@@ -110,7 +122,9 @@ internal class DesktopAutoSyncCoordinator(
                 val tolerance = AutoSyncPreferencesRepository.syncToleranceMs.value
                 val withinTolerance = tolerance > 0 && chosenUrl == url &&
                     resolved.timeline.maxAlignmentShiftMs() <= tolerance
-                if (!withinTolerance) {
+                syncedSubtitles[chosenUrl] = if (withinTolerance) {
+                    chosenUrl
+                } else {
                     val path = writeRetimedSubtitle(chosenUrl, resolved, subtitleLanguage, subtitleHeaders)
                     currentCoroutineContext().ensureActive()
                     if (token != operationToken) return@launch
@@ -120,10 +134,9 @@ internal class DesktopAutoSyncCoordinator(
                         return@launch
                     }
                     base.setSubtitleUri(path)
+                    path
                 }
-                base.setSubtitleDelayMs(0)
-                appliedListener?.invoke(chosenUrl, 0)
-                AutoSyncSyncedSubtitle.mark(chosenUrl)
+                applied(chosenUrl, base)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
@@ -131,6 +144,12 @@ internal class DesktopAutoSyncCoordinator(
                 if (token == operationToken) failureListener?.invoke(AutoSyncFailure.FAILED)
             }
         }
+    }
+
+    private fun applied(subtitleUrl: String, base: PlayerEngineController) {
+        base.setSubtitleDelayMs(0)
+        appliedListener?.invoke(subtitleUrl, 0)
+        AutoSyncSyncedSubtitle.mark(subtitleUrl)
     }
 
     private suspend fun writeRetimedSubtitle(
