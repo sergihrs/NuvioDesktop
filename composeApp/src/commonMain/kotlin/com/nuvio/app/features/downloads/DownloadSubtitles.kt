@@ -3,8 +3,11 @@ package com.nuvio.app.features.downloads
 import com.nuvio.app.features.addons.httpGetTextWithHeaders
 import com.nuvio.app.features.player.PlayerSubtitleCueParser
 import com.nuvio.app.features.player.SubtitleAddonRequest
+import com.nuvio.app.features.player.addonSubtitleIsForced
+import com.nuvio.app.features.player.isForcedSubtitleFileName
 import com.nuvio.app.features.player.loadAddonSubtitles
 import com.nuvio.app.features.player.normalizeLanguageCode
+import com.nuvio.app.features.player.toAddonSubtitle
 import com.nuvio.app.features.streams.StreamSubtitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,15 +32,17 @@ internal object DownloadSubtitles {
         if (manifest.complete && saved.size == manifest.tracks.size) return@withContext
         var nextFileIndex = (saved.maxOfOrNull { it.fileName.substringBefore('.').toIntOrNull() ?: -1 } ?: -1) + 1
         val languages = item.subtitleLanguages
+        // Forced subtitles are part of the film (foreign-language lines, signs), so they are saved in every language.
         val pending = available(item.subtitleRequests, item.sourceSubtitles)
-            .filter { subtitle ->
-                (languages == null || normalizeLanguageCode(subtitle.language) in languages) &&
+            .filter { (subtitle, isForced) ->
+                (isForced || languages == null || normalizeLanguageCode(subtitle.language) in languages) &&
                     saved.none { it.sourceUrl == subtitle.url }
             }
         for (batch in pending.chunked(4)) {
             val fetched = coroutineScope {
-                batch.map { subtitle ->
+                batch.map { savable ->
                     async {
+                        val subtitle = savable.subtitle
                         val body = try {
                             withTimeoutOrNull(15_000L) {
                                 httpGetTextWithHeaders(subtitle.url, subtitle.headers.orEmpty())
@@ -46,15 +51,17 @@ internal object DownloadSubtitles {
                             if (error is CancellationException) throw error
                             null
                         }
-                        subtitle to body
+                        savable to body
                     }
                 }.awaitAll()
             }
-            for ((subtitle, body) in fetched) {
+            for ((savable, body) in fetched) {
                 currentCoroutineContext().ensureActive()
                 if (body == null) continue
+                val (subtitle, isForced) = savable
                 val extension = PlayerSubtitleCueParser.fileExtension(body, subtitle.url)
-                val fileName = "${nextFileIndex++}.$extension"
+                // "3.forced.srt": the name tells the player and the downloads list it is forced.
+                val fileName = "${nextFileIndex++}${if (isForced) ".forced" else ""}.$extension"
                 try {
                     storage.write(fileName, body)
                     saved += DownloadedSubtitle(subtitle.url, fileName, subtitle.language, subtitle.name)
@@ -75,29 +82,50 @@ internal object DownloadSubtitles {
     suspend fun available(
         requests: List<SubtitleAddonRequest>,
         sourceSubtitles: List<StreamSubtitle>,
-    ): List<StreamSubtitle> {
+    ): List<SavableSubtitle> {
         val addonSubtitles = loadAddonSubtitles(requests).map {
-            StreamSubtitle(url = it.url, language = it.language, name = it.display)
+            val subtitle = StreamSubtitle(url = it.url, language = it.language, name = it.display)
+            SavableSubtitle(subtitle, addonSubtitleIsForced(it))
         }
-        return (sourceSubtitles + addonSubtitles)
-            .distinctBy { it.url }
-            .filter { it.url.startsWith("https://", true) || it.url.startsWith("http://", true) }
+        val streamSubtitles = sourceSubtitles.map { SavableSubtitle(it, addonSubtitleIsForced(it.toAddonSubtitle())) }
+        return (streamSubtitles + addonSubtitles)
+            .distinctBy { it.subtitle.url }
+            .filter { it.subtitle.url.startsWith("https://", true) || it.subtitle.url.startsWith("http://", true) }
     }
 
-    fun localSubtitles(localVideoUri: String): List<StreamSubtitle> {
+    fun localSubtitles(localVideoUri: String): List<StreamSubtitle> =
+        savedSubtitles(localVideoUri).map { (track, uri) ->
+            StreamSubtitle(url = uri, language = track.language, name = track.name)
+        }
+
+    /** The languages of the subtitles saved next to the video, forced ones apart. */
+    fun savedLanguages(localVideoUri: String): DownloadLanguages {
+        val (forced, full) = savedSubtitles(localVideoUri)
+            .map { (track, _) -> track }
+            .partition { isForcedSubtitleFileName(it.fileName) }
+        return DownloadLanguages(subtitles = full.languages(), forcedSubtitles = forced.languages())
+    }
+
+    /** The saved subtitles whose files are still there, with their local URIs. */
+    private fun savedSubtitles(localVideoUri: String): List<Pair<DownloadedSubtitle, String>> {
         if (!localVideoUri.startsWith("file:")) return emptyList()
         val storage = DownloadSubtitleStorage(localVideoUri)
         return readManifest(storage).tracks.mapNotNull { track ->
-            val uri = storage.localFileUri(track.fileName) ?: return@mapNotNull null
-            StreamSubtitle(url = uri, language = track.language, name = track.name)
+            storage.localFileUri(track.fileName)?.let { uri -> track to uri }
         }
     }
+
+    private fun List<DownloadedSubtitle>.languages(): List<String> =
+        mapNotNull { normalizeLanguageCode(it.language) }.distinct()
 
     private fun readManifest(storage: DownloadSubtitleStorage): SubtitleManifest =
         runCatching {
             storage.read("manifest.json")?.let { json.decodeFromString<SubtitleManifest>(it) }
         }.getOrNull() ?: SubtitleManifest()
 }
+
+/** A remote subtitle a download can save; a forced one only covers foreign-language lines and signs. */
+internal data class SavableSubtitle(val subtitle: StreamSubtitle, val isForced: Boolean)
 
 @Serializable
 private data class SubtitleManifest(

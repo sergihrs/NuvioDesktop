@@ -1,13 +1,16 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.player.SubtitleTrack
+import com.nuvio.app.features.player.inferForcedSubtitleTrack
+import com.nuvio.app.features.player.isFullSubtitleTrack
 import com.nuvio.app.features.player.normalizeLanguageCode
 
 /**
- * Reads the languages of a Matroska (MKV, WebM) file's audio tracks from the start of the file.
+ * Reads the languages of a Matroska (MKV, WebM) file's audio and subtitle tracks from the start of the file.
  *
  * Muxers write the track list ahead of the first cluster of media, so [HeadBytes] hold it.
  */
-internal object MatroskaAudioLanguages {
+internal object MatroskaTracks {
     const val HeadBytes = 1024 * 1024
 
     private const val EbmlHeaderId = 0x1A45DFA3L
@@ -16,45 +19,70 @@ internal object MatroskaAudioLanguages {
     private const val ClusterId = 0x1F43B675L
     private const val TrackEntryId = 0xAEL
     private const val TrackTypeId = 0x83L
+    private const val NameId = 0x536EL
     private const val LanguageId = 0x22B59CL
     private const val LanguageBcp47Id = 0x22B59DL
+    private const val FlagForcedId = 0x55AAL
     private const val AudioTrackType = 2L
+    private const val SubtitleTrackType = 0x11L
 
     // The Matroska default when a track names no language.
     private const val DefaultLanguage = "eng"
 
     /**
-     * The normalized languages of the audio tracks in file order, without repeats and unknown languages, or null
-     * when [head] is not the start of a Matroska file or its track list lies beyond it.
+     * The normalized languages of the audio tracks and of the full and the forced (or signs) subtitle tracks, in
+     * file order without repeats and unknown languages, or null when [head] is not the start of a Matroska file or
+     * its track list lies beyond it.
      */
-    fun read(head: ByteArray): List<String>? {
+    fun read(head: ByteArray): DownloadLanguages? {
         val ebmlHeader = head.elementAt(0)?.takeIf { it.id == EbmlHeaderId } ?: return null
         val segment = head.elementAt(ebmlHeader.end ?: return null)?.takeIf { it.id == SegmentId } ?: return null
         var offset = segment.dataStart
         while (true) {
             val element = head.elementAt(offset) ?: return null
             when (element.id) {
-                TracksId -> return head.audioLanguages(element)
+                TracksId -> return head.trackLanguages(element)
                 ClusterId -> return null
             }
             offset = element.end ?: return null
         }
     }
 
-    private fun ByteArray.audioLanguages(tracks: Element): List<String>? {
+    private fun ByteArray.trackLanguages(tracks: Element): DownloadLanguages? {
         val tracksEnd = tracks.end?.takeIf { it <= size } ?: return null
-        return children(tracks.dataStart, tracksEnd)
+        val entries = children(tracks.dataStart, tracksEnd)
             .filter { it.id == TrackEntryId }
-            .mapNotNull { entry ->
-                val fields = children(entry.start, entry.end)
-                val trackType = fields.firstOrNull { it.id == TrackTypeId }?.let { unsigned(it) }
-                if (trackType != AudioTrackType) return@mapNotNull null
-                val language = fields.firstOrNull { it.id == LanguageBcp47Id }?.let { text(it) }
-                    ?: fields.firstOrNull { it.id == LanguageId }?.let { text(it) }
-                    ?: DefaultLanguage
-                normalizeLanguageCode(language)?.takeUnless { it == "und" }
-            }
-            .distinct()
+            .map { entry -> children(entry.start, entry.end) }
+        // Judged like the player judges the file's tracks, so the row and the player agree on what is forced.
+        val subtitles = entries.filter { unsigned(it, TrackTypeId) == SubtitleTrackType }.mapIndexed { index, fields ->
+            val name = text(fields, NameId)
+            val language = language(fields)
+            SubtitleTrack(
+                index = index,
+                id = index.toString(),
+                label = name.orEmpty(),
+                language = language,
+                isForced = inferForcedSubtitleTrack(
+                    label = name,
+                    language = language,
+                    trackId = null,
+                    hasForcedSelectionFlag = unsigned(fields, FlagForcedId) == 1L,
+                ),
+            )
+        }
+        val (full, forced) = subtitles.partition { it.isFullSubtitleTrack() }
+        return DownloadLanguages(
+            audio = entries.filter { unsigned(it, TrackTypeId) == AudioTrackType }
+                .mapNotNull { language(it) }
+                .distinct(),
+            subtitles = full.mapNotNull { it.language }.distinct(),
+            forcedSubtitles = forced.mapNotNull { it.language }.distinct(),
+        )
+    }
+
+    private fun ByteArray.language(fields: List<Span>): String? {
+        val language = text(fields, LanguageBcp47Id) ?: text(fields, LanguageId) ?: DefaultLanguage
+        return normalizeLanguageCode(language)?.takeUnless { it == "und" }
     }
 
     /** The elements from [start] to [end]; empty when one of them is malformed or runs past [end]. */
@@ -70,11 +98,17 @@ internal object MatroskaAudioLanguages {
         return spans
     }
 
-    private fun ByteArray.unsigned(span: Span): Long =
-        (span.start until span.end).fold(0L) { value, index -> (value shl 8) or (this[index].toLong() and 0xFF) }
+    /** The value of the unsigned integer field [id] among [fields], or null when there is none. */
+    private fun ByteArray.unsigned(fields: List<Span>, id: Long): Long? =
+        fields.firstOrNull { it.id == id }?.let { span ->
+            (span.start until span.end).fold(0L) { value, index -> (value shl 8) or (this[index].toLong() and 0xFF) }
+        }
 
-    private fun ByteArray.text(span: Span): String? =
-        decodeToString(span.start, span.end).trimEnd('\u0000').trim().takeIf { it.isNotEmpty() }
+    /** The text of the string field [id] among [fields], or null when there is none or it is blank. */
+    private fun ByteArray.text(fields: List<Span>, id: Long): String? =
+        fields.firstOrNull { it.id == id }?.let { span ->
+            decodeToString(span.start, span.end).trimEnd('\u0000').trim().takeIf { it.isNotEmpty() }
+        }
 
     /** The element whose header starts at [offset], or null when the header doesn't fit in the bytes. */
     private fun ByteArray.elementAt(offset: Int): Element? {

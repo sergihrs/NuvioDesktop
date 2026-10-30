@@ -5,7 +5,6 @@ import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.buildP2pMagnetUri
 import com.nuvio.app.features.player.addonSubtitleRequests
-import com.nuvio.app.features.player.normalizeLanguageCode
 import com.nuvio.app.features.player.resolveContentLanguage
 import com.nuvio.app.features.player.toSubtitleVideoParams
 import com.nuvio.app.features.streams.StreamItem
@@ -406,8 +405,8 @@ object DownloadsRepository {
 
     /**
      * Fills in what a finished download needs offline: copies of its artwork, the title's original language for
-     * the audio choice, and the languages of its audio tracks and saved subtitles. Whatever can't be had now (no
-     * network) is tried again the next time the downloads load.
+     * the audio choice, and the languages of its audio and subtitles, saved and built in. Whatever can't be had now
+     * (no network) is tried again the next time the downloads load.
      */
     private fun describe(item: DownloadItem) {
         if (!item.needsDescription()) return
@@ -419,20 +418,18 @@ object DownloadsRepository {
                 val localArtwork = DownloadArtwork.save(current, localFileUri)
                 val contentLanguage = current.contentLanguage
                     ?: MetaDetailsRepository.fetch(current.parentMetaType, current.parentMetaId)?.originalLanguage()
-                val audioLanguages = current.audioLanguages
-                    ?: DownloadsPlatformDownloader.readFileStart(localFileUri, MatroskaAudioLanguages.HeadBytes)
-                        ?.let(MatroskaAudioLanguages::read)
-                        .orEmpty()
-                val savedSubtitleLanguages = current.savedSubtitleLanguages
-                    ?: DownloadSubtitles.localSubtitles(localFileUri)
-                        .mapNotNull { normalizeLanguageCode(it.language) }
-                        .distinct()
+                val languages = current.languages ?: run {
+                    val fileLanguages = DownloadsPlatformDownloader
+                        .readFileStart(localFileUri, MatroskaTracks.HeadBytes)
+                        ?.let(MatroskaTracks::read)
+                    // The subtitles the user picked come first, then the file's own.
+                    DownloadSubtitles.savedLanguages(localFileUri) + (fileLanguages ?: DownloadLanguages())
+                }
                 mutateItem(item.id) { latest ->
                     latest.copy(
                         localArtwork = localArtwork,
                         contentLanguage = contentLanguage,
-                        audioLanguages = audioLanguages,
-                        savedSubtitleLanguages = savedSubtitleLanguages,
+                        languages = languages,
                     )
                 }
                 // Deleted while this ran: drop the artwork it saved.
@@ -522,7 +519,7 @@ object DownloadsRepository {
 
     private fun DownloadItem.needsDescription(): Boolean =
         status == DownloadStatus.Completed &&
-            (contentLanguage == null || audioLanguages == null || savedSubtitleLanguages == null ||
+            (contentLanguage == null || languages == null ||
                 !DownloadArtwork.isSaved(this))
 
     private fun DownloadItem.hasPlayableLocalFile(): Boolean =

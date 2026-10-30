@@ -553,13 +553,20 @@ internal fun downloadStatusText(item: DownloadItem): String {
     }
 }
 
-/** The languages of a finished download's audio tracks and saved subtitles, e.g. "Audio DE, EN • Subs EN". */
+/**
+ * The languages a finished download plays with, e.g. "Audio DE, EN • Subs EN, FR • Forced DE". Forced subtitles
+ * get their own part: they translate only the foreign-language lines and signs of the audio in their language.
+ */
 @Composable
-private fun downloadLanguagesText(item: DownloadItem): String? =
-    listOfNotNull(
-        item.audioLanguages?.languageCodes()?.let { stringResource(Res.string.downloads_audio_languages, it) },
-        item.savedSubtitleLanguages?.languageCodes()?.let { stringResource(Res.string.downloads_subtitle_languages, it) },
+private fun downloadLanguagesText(item: DownloadItem): String? {
+    val languages = item.languages ?: return null
+    return listOfNotNull(
+        languages.audio.languageCodes()?.let { stringResource(Res.string.downloads_audio_languages, it) },
+        languages.subtitles.languageCodes()?.let { stringResource(Res.string.downloads_subtitle_languages, it) },
+        languages.forcedSubtitles.languageCodes()
+            ?.let { stringResource(Res.string.downloads_forced_subtitle_languages, it) },
     ).takeIf { it.isNotEmpty() }?.joinToString(" • ")
+}
 
 private fun List<String>.languageCodes(): String? = takeIf { it.isNotEmpty() }?.joinToString(", ") { it.uppercase() }
 

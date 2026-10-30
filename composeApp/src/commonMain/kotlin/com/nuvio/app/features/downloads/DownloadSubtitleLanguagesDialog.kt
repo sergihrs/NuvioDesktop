@@ -32,7 +32,6 @@ import com.nuvio.app.features.player.normalizeLanguageCode
 import com.nuvio.app.features.player.resolveContentLanguage
 import com.nuvio.app.features.player.resolvePreferredSubtitleLanguageTargets
 import com.nuvio.app.features.streams.StreamItem
-import com.nuvio.app.features.streams.StreamSubtitle
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.downloads_subtitles_title
@@ -41,7 +40,8 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * Asks which subtitle languages to save with a download. The languages the user reads (and the title's own) start
- * ticked; when no subtitles are available the download starts right away.
+ * ticked; when no subtitles are available the download starts right away. Forced subtitles are not a choice here:
+ * they are saved in every language.
  */
 @Composable
 internal fun DownloadSubtitleLanguagesDialog(
@@ -114,8 +114,9 @@ internal fun DownloadSubtitleLanguagesDialog(
     }
 }
 
-internal fun downloadSubtitleLanguageOptions(subtitles: List<StreamSubtitle>): List<String> =
-    subtitles.mapNotNull { normalizeLanguageCode(it.language) }.distinct()
+/** The languages with a full subtitle to save. */
+internal fun downloadSubtitleLanguageOptions(subtitles: List<SavableSubtitle>): List<String> =
+    subtitles.filterNot { it.isForced }.mapNotNull { normalizeLanguageCode(it.subtitle.language) }.distinct()
 
 internal fun defaultDownloadSubtitleLanguages(options: List<String>, preferredLanguages: List<String>): Set<String> =
     options.filterTo(mutableSetOf()) { option ->

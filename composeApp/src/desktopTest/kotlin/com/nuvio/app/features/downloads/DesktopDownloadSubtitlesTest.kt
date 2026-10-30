@@ -26,6 +26,7 @@ class DesktopDownloadSubtitlesTest {
         createContext("/video") { it.respond("video bytes") }
         createContext("/en.srt") { it.respond(SRT) }
         createContext("/fr.srt") { it.respond(SRT) }
+        createContext("/de.forced.srt") { it.respond(SRT) }
         start()
     }
 
@@ -66,22 +67,32 @@ class DesktopDownloadSubtitlesTest {
     }
 
     @Test
-    fun onlyTheChosenSubtitleLanguagesAreSaved() {
+    fun onlyTheChosenSubtitleLanguagesAreSavedAndForcedOnesAlways() {
         val subtitles = listOf(
             StreamSubtitle(url("/en.srt"), "eng", "English"),
             StreamSubtitle(url("/fr.srt"), "fre", "French"),
+            StreamSubtitle(url("/de.forced.srt"), "ger", "German"),
         )
         val directory = Files.createTempDirectory("nuvio-download-languages").toFile()
 
-        fun savedLanguages(subtitleLanguages: List<String>?): List<String> = runBlocking {
+        fun savedLanguages(subtitleLanguages: List<String>?): DownloadLanguages = runBlocking {
             val video = File(directory, "movie-${subtitleLanguages?.joinToString("-") ?: "all"}.mkv").toURI().toString()
             DownloadSubtitles.prepare(item().copy(sourceSubtitles = subtitles, subtitleLanguages = subtitleLanguages), video)
-            DownloadSubtitles.localSubtitles(video).map { it.language }
+            DownloadSubtitles.savedLanguages(video)
         }
 
-        assertEquals(listOf("fre"), savedLanguages(listOf("fr")))
-        assertEquals(listOf("eng", "fre"), savedLanguages(null))
-        assertEquals(emptyList(), savedLanguages(emptyList()))
+        assertEquals(
+            DownloadLanguages(subtitles = listOf("fr"), forcedSubtitles = listOf("de")),
+            savedLanguages(listOf("fr")),
+        )
+        assertEquals(
+            DownloadLanguages(subtitles = listOf("en", "fr"), forcedSubtitles = listOf("de")),
+            savedLanguages(null),
+        )
+        assertEquals(DownloadLanguages(forcedSubtitles = listOf("de")), savedLanguages(emptyList()))
+        // The forced file's name marks it for the player too.
+        val forcedFile = File(directory, "movie-fr.mkv.subtitles").list().orEmpty().single { "forced" in it }
+        assertEquals("1.forced.srt", forcedFile)
         directory.deleteRecursively()
     }
 

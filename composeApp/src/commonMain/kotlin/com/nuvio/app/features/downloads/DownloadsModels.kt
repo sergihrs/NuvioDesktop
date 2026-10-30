@@ -43,14 +43,13 @@ data class DownloadItem(
     val sourceResponseHeaders: Map<String, String> = emptyMap(),
     val subtitleRequests: List<SubtitleAddonRequest> = emptyList(),
     val sourceSubtitles: List<StreamSubtitle> = emptyList(),
-    // Normalized codes of the subtitle languages to save; null saves every language.
+    // Normalized codes of the subtitle languages to save; null saves every language. Forced subtitles are saved
+    // whatever the languages.
     val subtitleLanguages: List<String>? = null,
     // The title's original language, so offline playback can still pick the original audio.
     val contentLanguage: String? = null,
-    // Normalized languages of the file's audio tracks; null until the finished file was read.
-    val audioLanguages: List<String>? = null,
-    // Normalized languages of the subtitles saved with the file; null until the finished download was checked.
-    val savedSubtitleLanguages: List<String>? = null,
+    // The languages it plays with offline; null until the finished download was read.
+    val languages: DownloadLanguages? = null,
     // File names of the artwork copies kept with the file, by remote URL.
     val localArtwork: Map<String, String> = emptyMap(),
     val localFileUri: String? = null,
@@ -97,6 +96,22 @@ data class DownloadItem(
         val fileName = localArtwork[url] ?: return null
         return localFileUri?.let { DownloadArtwork.fileUri(it, fileName) }
     }
+}
+
+/** The languages a download plays with offline, normalized and without repeats. */
+@Serializable
+data class DownloadLanguages(
+    val audio: List<String> = emptyList(),
+    // Full subtitles, built into the file or saved next to it.
+    val subtitles: List<String> = emptyList(),
+    // Forced and signs subtitles: they only cover foreign-language lines and on-screen text.
+    val forcedSubtitles: List<String> = emptyList(),
+) {
+    operator fun plus(other: DownloadLanguages): DownloadLanguages = DownloadLanguages(
+        audio = (audio + other.audio).distinct(),
+        subtitles = (subtitles + other.subtitles).distinct(),
+        forcedSubtitles = (forcedSubtitles + other.forcedSubtitles).distinct(),
+    )
 }
 
 /** Where a torrent download's file comes from; its [DownloadItem.sourceUrl] is then a magnet link. */
