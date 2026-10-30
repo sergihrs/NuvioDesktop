@@ -456,13 +456,10 @@
     <string name="detail_tab_trailer">Előzetes</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Előzetesek</string>
-    <string name="downloads_empty_episodes">Nincsenek befejezett epizódok</string>
     <string name="downloads_empty_title">Még nincsenek letöltések</string>
-    <string name="downloads_episode_count">%1$d letöltött epizód</string>
     <string name="downloads_section_active">Aktív</string>
     <string name="downloads_section_movies">Filmek</string>
     <string name="downloads_section_shows">Sorozatok</string>
-    <string name="downloads_show_downloads">Letöltések megjelenítése</string>
     <string name="downloads_status_completed">Befejezve • %1$s</string>
     <string name="downloads_status_downloading">Letöltés • %1$s</string>
     <string name="downloads_status_failed">Sikertelen</string>
@@ -1285,7 +1282,6 @@
     <string name="details_episode_badge_file">FÁJL</string>
     <string name="downloads_enqueue_missing_url">Nem érhető el közvetlen stream link</string>
     <string name="downloads_enqueue_replaced">Az előző letöltés lecserélve</string>
-    <string name="downloads_enqueue_started">Letöltés elindítva</string>
     <string name="downloads_enqueue_unsupported_format">Nem támogatott stream-formátum a letöltéshez</string>
     <string name="downloads_error_empty_body">Üres válasz törzs (body)</string>
     <string name="downloads_error_http_failed">A kérés meghiúsult: HTTP %1$d</string>

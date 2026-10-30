@@ -539,15 +539,12 @@
     <string name="detail_tab_trailer">Fragman</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Fragmanlar</string>
-    <string name="downloads_empty_episodes">Tamamlanmış bölüm yok</string>
     <string name="downloads_empty_title">Henüz indirme yok</string>
-    <string name="downloads_episode_count">%1$d indirilmiş bölüm</string>
     <string name="downloads_open_directory">İndirilenler klasörünü aç</string>
     <string name="downloads_open_directory_failed">İndirilenler klasörü açılamadı</string>
     <string name="downloads_section_active">Aktif</string>
     <string name="downloads_section_movies">Filmler</string>
     <string name="downloads_section_shows">Diziler</string>
-    <string name="downloads_show_downloads">İndirilenleri göster</string>
     <string name="downloads_status_completed">Tamamlandı • %1$s</string>
     <string name="downloads_status_downloading">İndiriliyor • %1$s</string>
     <string name="downloads_status_failed">Olmadı</string>
@@ -1698,7 +1695,6 @@
     <string name="details_episode_badge_file">DOSYA</string>
     <string name="downloads_enqueue_missing_url">Doğrudan yayın bağlantısı yok</string>
     <string name="downloads_enqueue_replaced">Önceki indirmenin yerine geçti</string>
-    <string name="downloads_enqueue_started">İndirme başladı</string>
     <string name="downloads_enqueue_unsupported_format">Bu yayın formatı indirme için desteklenmiyor</string>
     <string name="downloads_error_empty_body">Boş yanıt gövdesi</string>
     <string name="downloads_error_finalize_failed">İndirme dosyası tamamlanamadı</string>

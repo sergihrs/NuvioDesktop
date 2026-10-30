@@ -615,15 +615,12 @@
     <string name="detail_tab_trailer">Trailer</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Trailers</string>
-    <string name="downloads_empty_episodes">Geen voltooide afleveringen</string>
     <string name="downloads_empty_title">Nog geen downloads</string>
-    <string name="downloads_episode_count">%1$d gedownloade aflevering(en)</string>
     <string name="downloads_open_directory">Downloadsmap openen</string>
     <string name="downloads_open_directory_failed">Kan de downloadsmap niet openen</string>
     <string name="downloads_section_active">Actief</string>
     <string name="downloads_section_movies">Films</string>
     <string name="downloads_section_shows">Series</string>
-    <string name="downloads_show_downloads">Downloads tonen</string>
     <string name="downloads_status_completed">Voltooid • %1$s</string>
     <string name="downloads_status_downloading">Downloaden • %1$s</string>
     <string name="downloads_status_failed">Mislukt</string>
@@ -1791,7 +1788,6 @@
     <string name="details_episode_badge_file">BESTAND</string>
     <string name="downloads_enqueue_missing_url">Geen directe streamlink beschikbaar</string>
     <string name="downloads_enqueue_replaced">Vorige download vervangen</string>
-    <string name="downloads_enqueue_started">Download gestart</string>
     <string name="downloads_enqueue_unsupported_format">Niet-ondersteund streamformaat voor downloads</string>
     <string name="downloads_error_empty_body">Lege responsebody</string>
     <string name="downloads_error_finalize_failed">Voltooien van downloadbestand mislukt</string>

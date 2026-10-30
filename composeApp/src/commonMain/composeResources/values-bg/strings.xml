@@ -619,15 +619,12 @@
     <string name="detail_tab_trailer">Трейлър</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Трейлъри</string>
-    <string name="downloads_empty_episodes">Няма завършени епизоди</string>
     <string name="downloads_empty_title">Все още няма изтегляния</string>
-    <string name="downloads_episode_count">%1$d изтеглен(и) епизод(а)</string>
     <string name="downloads_open_directory">Отвори папката за изтегляния</string>
     <string name="downloads_open_directory_failed">Неуспешно отваряне на папката за изтегляния</string>
     <string name="downloads_section_active">Активни</string>
     <string name="downloads_section_movies">Филми</string>
     <string name="downloads_section_shows">Сериали</string>
-    <string name="downloads_show_downloads">Покажи изтеглянията</string>
     <string name="downloads_status_completed">Завършено • %1$s</string>
     <string name="downloads_status_downloading">Изтегляне • %1$s</string>
     <string name="downloads_status_failed">Неуспешно</string>
@@ -1830,7 +1827,6 @@
     <string name="details_episode_badge_file">ФАЙЛ</string>
     <string name="downloads_enqueue_missing_url">Няма директна връзка към изтоник</string>
     <string name="downloads_enqueue_replaced">Предишното изтегляне е заменено</string>
-    <string name="downloads_enqueue_started">Изтеглянето е стартирано</string>
     <string name="downloads_enqueue_unsupported_format">Неподдържан формат на източник за изтегляния</string>
     <string name="downloads_error_empty_body">Празно тяло на отговора</string>
     <string name="downloads_error_finalize_failed">Финализирането на файла за изтегляне не бе успешно</string>

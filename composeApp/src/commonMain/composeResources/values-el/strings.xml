@@ -328,15 +328,12 @@
     <string name="detail_tab_trailer">Τρέιλερ</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Τρέιλερ</string>
-    <string name="downloads_empty_episodes">Δεν υπάρχουν ολοκληρωμένα επεισόδια</string>
     <string name="downloads_empty_title">Δεν υπάρχουν λήψεις ακόμα</string>
-    <string name="downloads_episode_count">%1$d ληφθέν(τα) επεισόδιο(α)</string>
     <string name="downloads_open_directory">Άνοιγμα φακέλου λήψεων</string>
     <string name="downloads_open_directory_failed">Δεν ήταν δυνατό το άνοιγμα του φακέλου λήψεων</string>
     <string name="downloads_section_active">Ενεργές</string>
     <string name="downloads_section_movies">Ταινίες</string>
     <string name="downloads_section_shows">Σειρές</string>
-    <string name="downloads_show_downloads">Εμφάνιση λήψεων</string>
     <string name="downloads_status_completed">Ολοκληρώθηκε • %1$s</string>
     <string name="downloads_status_downloading">Γίνεται λήψη • %1$s</string>
     <string name="downloads_status_failed">Απέτυχε</string>
@@ -1335,7 +1332,6 @@
     <string name="details_episode_badge_file">ΑΡΧΕΙΟ</string>
     <string name="downloads_enqueue_missing_url">Δεν υπάρχει διαθέσιμος άμεσος σύνδεσμος ροής</string>
     <string name="downloads_enqueue_replaced">Αντικαταστάθηκε προηγούμενη λήψη</string>
-    <string name="downloads_enqueue_started">Η λήψη ξεκίνησε</string>
     <string name="downloads_enqueue_unsupported_format">Μη υποστηριζόμενη μορφή ροής για λήψεις</string>
     <string name="downloads_error_empty_body">Κενό σώμα απόκρισης</string>
     <string name="downloads_error_http_failed">Το αίτημα απέτυχε με HTTP %1$d</string>

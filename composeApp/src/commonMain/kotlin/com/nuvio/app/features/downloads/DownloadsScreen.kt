@@ -1,19 +1,31 @@
 package com.nuvio.app.features.downloads
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -22,428 +34,403 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.i18n.localizedByteUnit
+import com.nuvio.app.core.ui.NuvioAsyncImage
+import com.nuvio.app.core.ui.NuvioPosterCard
 import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.core.ui.NuvioTokens
+import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
+import com.nuvio.app.core.ui.themePalette
+import com.nuvio.app.features.home.components.HomeEmptyStateCard
 import nuvio.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
+/** The downloads of one show (by season) or movie, opened from its card in the Library. */
 @Composable
-fun DownloadsScreen(
+fun DownloadShowScreen(
+    showId: String,
+    title: String,
     onBack: () -> Unit,
     onOpenDownload: (DownloadItem) -> Unit,
-    initialShowId: String? = null,
-    onNavigateToShow: ((showId: String, title: String) -> Unit)? = null,
-    onBackFromShow: (() -> Unit)? = null,
 ) {
     val uiState by remember {
         DownloadsRepository.ensureLoaded()
         DownloadsRepository.uiState
     }.collectAsStateWithLifecycle()
-    LaunchedEffect(uiState.completedItems.size) {
-        DownloadsRepository.markCompletedSeen()
-    }
-
-    var selectedShowId by rememberSaveable(initialShowId) { mutableStateOf(initialShowId) }
     var downloadPendingDeletionId by rememberSaveable { mutableStateOf<String?>(null) }
-    val openDownloadsDirectoryFailedText = stringResource(Res.string.downloads_open_directory_failed)
-
-    val completedEpisodes = remember(uiState.items) {
-        uiState.completedItems
-            .filter { it.isEpisode }
-            .sortedForSeriesDownloads()
-    }
-
-    val selectedShowTitle = remember(selectedShowId, completedEpisodes) {
-        selectedShowId?.let { showId ->
-            completedEpisodes.firstOrNull { it.parentMetaId == showId }?.title
-        }
+    val seasons = remember(uiState.items, showId) {
+        uiState.items
+            .filter { it.parentMetaId == showId }
+            .groupedBySeason()
     }
 
     NuvioScreen {
         stickyHeader {
             NuvioScreenHeader(
-                title = if (selectedShowId == null) {
-                    stringResource(Res.string.compose_settings_root_downloads_title)
-                } else {
-                    selectedShowTitle ?: stringResource(Res.string.downloads_show_downloads)
-                },
-                onBack = {
-                    if (selectedShowId != null) {
-                        onBackFromShow?.invoke() ?: run { selectedShowId = null }
-                    } else {
-                        onBack()
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            if (!DownloadsPlatformDownloader.openDownloadsDirectory()) {
-                                NuvioToastController.show(openDownloadsDirectoryFailedText)
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Folder,
-                            contentDescription = stringResource(Res.string.downloads_open_directory),
-                        )
-                    }
-                },
+                title = title,
+                onBack = onBack,
+                actions = { DownloadsFolderButton() },
             )
         }
 
-        if (selectedShowId == null) {
-            downloadsRootContent(
-                uiState = uiState,
-                onOpenDownload = onOpenDownload,
-                onOpenShow = { showId, title ->
-                    onNavigateToShow?.invoke(showId, title) ?: run { selectedShowId = showId }
-                },
-                onDeleteDownload = { downloadPendingDeletionId = it },
-            )
-        } else {
-            downloadsShowContent(
-                showId = selectedShowId.orEmpty(),
-                episodes = completedEpisodes,
-                onOpenDownload = onOpenDownload,
-                onDeleteDownload = { downloadPendingDeletionId = it },
-            )
-        }
-    }
-
-    val pendingDeletionId = downloadPendingDeletionId
-    if (pendingDeletionId != null) {
-        NuvioStatusModal(
-            title = stringResource(Res.string.action_delete_confirm_title),
-            message = stringResource(Res.string.action_delete_confirm_message),
-            isVisible = true,
-            destructive = true,
-            confirmText = stringResource(Res.string.action_yes),
-            dismissText = stringResource(Res.string.action_no),
-            onConfirm = {
-                DownloadsRepository.cancelDownload(pendingDeletionId)
-                downloadPendingDeletionId = null
-            },
-            onDismiss = { downloadPendingDeletionId = null },
-        )
-    }
-}
-
-private fun LazyListScope.downloadsRootContent(
-    uiState: DownloadsUiState,
-    onOpenDownload: (DownloadItem) -> Unit,
-    onOpenShow: (showId: String, title: String) -> Unit,
-    onDeleteDownload: (String) -> Unit,
-) {
-    val activeItems = uiState.activeItems
-    val completedMovies = uiState.completedItems.filterNot(DownloadItem::isEpisode)
-    val completedShows = uiState.completedItems
-        .filter(DownloadItem::isEpisode)
-        .groupBy { it.parentMetaId }
-        .mapNotNull { (_, episodes) ->
-            episodes.firstOrNull()?.let { first ->
-                first to episodes
+        if (seasons.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 40.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(Res.string.downloads_empty_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
-        .sortedBy { (item, _) -> item.title.lowercase() }
 
+        seasons.forEach { (seasonNumber, entries) ->
+            if (seasonNumber != null) {
+                item(key = "season:$seasonNumber") {
+                    DownloadsSectionTitle(
+                        if (seasonNumber == 0) {
+                            stringResource(Res.string.episodes_specials)
+                        } else {
+                            stringResource(Res.string.episodes_season, seasonNumber)
+                        },
+                    )
+                }
+            }
+            items(
+                items = entries,
+                key = { it.id },
+            ) { item ->
+                DownloadRow(
+                    item = item,
+                    onOpen = { onOpenDownload(item) },
+                    onDelete = { downloadPendingDeletionId = item.id },
+                )
+            }
+        }
+    }
+
+    DownloadDeleteConfirmation(
+        downloadId = downloadPendingDeletionId,
+        onDismiss = { downloadPendingDeletionId = null },
+    )
+}
+
+/** The Downloads tab of the Library: running downloads, then a poster card per movie and show. */
+internal fun LazyListScope.downloadsLibraryContent(
+    uiState: DownloadsUiState,
+    horizontalPadding: Dp,
+    onOpenDownload: (DownloadItem) -> Unit,
+    onOpenGroup: (DownloadGroup) -> Unit,
+    onDeleteDownload: (String) -> Unit,
+) {
+    if (uiState.items.isEmpty()) {
+        item(key = "downloads:empty") {
+            HomeEmptyStateCard(
+                modifier = Modifier.padding(horizontal = horizontalPadding),
+                title = stringResource(Res.string.downloads_empty_title),
+                message = stringResource(Res.string.downloads_empty_message),
+            )
+        }
+        return
+    }
+
+    val activeItems = uiState.activeItems
     if (activeItems.isNotEmpty()) {
-        item {
-            SectionTitle(stringResource(Res.string.downloads_section_active))
+        item(key = "downloads:active:title") {
+            DownloadsSectionTitle(
+                title = stringResource(Res.string.downloads_section_active),
+                modifier = Modifier.padding(horizontal = horizontalPadding),
+            )
         }
         items(
             items = activeItems,
-            key = { it.id },
+            key = { "downloads:active:${it.id}" },
         ) { item ->
             DownloadRow(
                 item = item,
                 onOpen = { onOpenDownload(item) },
-                onPause = { DownloadsRepository.pauseDownload(item.id) },
-                onResume = { DownloadsRepository.resumeDownload(item.id) },
-                onRetry = { DownloadsRepository.retryDownload(item.id) },
                 onDelete = { onDeleteDownload(item.id) },
+                modifier = Modifier.padding(horizontal = horizontalPadding),
             )
         }
     }
 
-    if (completedMovies.isNotEmpty()) {
-        item {
-            SectionTitle(stringResource(Res.string.downloads_section_movies))
-        }
-        items(
-            items = completedMovies,
-            key = { it.id },
-        ) { item ->
-            DownloadRow(
-                item = item,
-                onOpen = { onOpenDownload(item) },
-                onPause = { DownloadsRepository.pauseDownload(item.id) },
-                onResume = { DownloadsRepository.resumeDownload(item.id) },
-                onRetry = { DownloadsRepository.retryDownload(item.id) },
-                onDelete = { onDeleteDownload(item.id) },
-            )
-        }
-    }
+    val groups = uiState.items.groupedByTitle()
+    downloadPosterSection(
+        key = "movies",
+        title = Res.string.downloads_section_movies,
+        groups = groups.filterNot(DownloadGroup::isShow),
+        horizontalPadding = horizontalPadding,
+        onOpenGroup = onOpenGroup,
+    )
+    downloadPosterSection(
+        key = "shows",
+        title = Res.string.downloads_section_shows,
+        groups = groups.filter(DownloadGroup::isShow),
+        horizontalPadding = horizontalPadding,
+        onOpenGroup = onOpenGroup,
+    )
+}
 
-    if (completedShows.isNotEmpty()) {
-        item {
-            SectionTitle(stringResource(Res.string.downloads_section_shows))
-        }
-        items(
-            items = completedShows,
-            key = { (item, _) -> item.parentMetaId },
-        ) { (item, episodes) ->
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .clickable { onOpenShow(item.parentMetaId, item.title) },
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = stringResource(Res.string.downloads_episode_count, episodes.size),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun LazyListScope.downloadPosterSection(
+    key: String,
+    title: StringResource,
+    groups: List<DownloadGroup>,
+    horizontalPadding: Dp,
+    onOpenGroup: (DownloadGroup) -> Unit,
+) {
+    if (groups.isEmpty()) return
+    item(key = "downloads:$key:title") {
+        DownloadsSectionTitle(
+            title = stringResource(title),
+            modifier = Modifier.padding(horizontal = horizontalPadding),
+        )
+    }
+    item(key = "downloads:$key") {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            groups.forEach { group ->
+                key(group.parentMetaId) {
+                    NuvioPosterCard(
+                        title = group.title,
+                        imageUrl = group.poster,
+                        detailLine = downloadGroupDetail(group),
+                        onClick = { onOpenGroup(group) },
+                        overlay = {
+                            if (group.isDownloading) {
+                                DownloadingBadge(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(NuvioTokens.Space.s6),
+                                )
+                            }
+                        },
                     )
                 }
             }
         }
     }
+}
 
-    if (uiState.items.isEmpty()) {
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 40.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(Res.string.downloads_empty_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+@Composable
+private fun downloadGroupDetail(group: DownloadGroup): String? {
+    if (group.isShow) return pluralStringResource(Res.plurals.downloads_episodes, group.items.size, group.items.size)
+    val movie = group.items.first()
+    return if (movie.status == DownloadStatus.Completed) {
+        formatBytes(movie.totalBytes ?: movie.downloadedBytes)
+    } else {
+        null
     }
 }
 
-private fun LazyListScope.downloadsShowContent(
-    showId: String,
-    episodes: List<DownloadItem>,
-    onOpenDownload: (DownloadItem) -> Unit,
-    onDeleteDownload: (String) -> Unit,
-) {
-    val showEpisodes = episodes
-        .filter { it.parentMetaId == showId }
-        .sortedForSeriesDownloads()
+@Composable
+private fun DownloadingBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(NuvioTokens.Icon.lg)
+            .clip(MaterialTheme.nuvio.shapes.avatar)
+            .background(Color.Black.copy(alpha = 0.6f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        FlowingDownloadIcon(modifier = Modifier.size(NuvioTokens.Icon.sm))
+    }
+}
 
-    val seasons = showEpisodes
-        .groupBy { it.seasonNumber ?: 0 }
-        .toList()
-        .sortedWith(
-            compareBy<Pair<Int, List<DownloadItem>>> { (season, _) ->
-                if (season == 0) 0 else 1
-            }.thenBy { (season, _) -> if (season == 0) 0 else season },
-        )
-
-    if (seasons.isEmpty()) {
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 40.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(Res.string.downloads_empty_episodes),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+/** The download arrow with the accent gradient running through it while a download runs. */
+@Composable
+private fun FlowingDownloadIcon(modifier: Modifier = Modifier) {
+    val palette = MaterialTheme.themePalette
+    val dimAlpha = MaterialTheme.nuvio.opacity.overlayLight
+    val colors = palette.accentGradient.takeIf { it.size >= 2 }
+        ?: listOf(palette.secondary, palette.secondary.copy(alpha = dimAlpha))
+    val phase by rememberInfiniteTransition(label = "downloadsFlow").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1600, easing = LinearEasing)),
+        label = "downloadsFlowPhase",
+    )
+    Icon(
+        imageVector = Icons.Rounded.Download,
+        contentDescription = stringResource(Res.string.downloads_cd_downloading),
+        modifier = modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val offset = phase * size.height * 2f
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = colors,
+                        start = Offset(0f, offset),
+                        end = Offset(0f, offset + size.height),
+                        tileMode = TileMode.Mirror,
+                    ),
+                    blendMode = BlendMode.SrcIn,
                 )
+            },
+        tint = Color.White,
+    )
+}
+
+@Composable
+internal fun DownloadsFolderButton() {
+    val openDownloadsDirectoryFailedText = stringResource(Res.string.downloads_open_directory_failed)
+    IconButton(
+        onClick = {
+            if (!DownloadsPlatformDownloader.openDownloadsDirectory()) {
+                NuvioToastController.show(openDownloadsDirectoryFailedText)
             }
-        }
-        return
+        },
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Folder,
+            contentDescription = stringResource(Res.string.downloads_open_directory),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
+}
 
-    seasons.forEach { (seasonNumber, entries) ->
-        item {
-            SectionTitle(
-                if (seasonNumber == 0) {
-                    stringResource(Res.string.episodes_specials)
-                } else {
-                    stringResource(Res.string.episodes_season, seasonNumber)
-                },
-            )
-        }
-
-        val sortedEpisodes = entries.sortedForSeriesDownloads()
-
-        items(
-            items = sortedEpisodes,
-            key = { it.id },
-        ) { item ->
-            DownloadRow(
-                item = item,
-                onOpen = { onOpenDownload(item) },
-                onPause = { DownloadsRepository.pauseDownload(item.id) },
-                onResume = { DownloadsRepository.resumeDownload(item.id) },
-                onRetry = { DownloadsRepository.retryDownload(item.id) },
-                onDelete = { onDeleteDownload(item.id) },
-            )
-        }
-    }
+@Composable
+internal fun DownloadDeleteConfirmation(
+    downloadId: String?,
+    onDismiss: () -> Unit,
+) {
+    if (downloadId == null) return
+    NuvioStatusModal(
+        title = stringResource(Res.string.action_delete_confirm_title),
+        message = stringResource(Res.string.action_delete_confirm_message),
+        isVisible = true,
+        destructive = true,
+        confirmText = stringResource(Res.string.action_yes),
+        dismissText = stringResource(Res.string.action_no),
+        onConfirm = {
+            DownloadsRepository.cancelDownload(downloadId)
+            onDismiss()
+        },
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable
 private fun DownloadRow(
     item: DownloadItem,
     onOpen: () -> Unit,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onRetry: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val displayTitle = item.displayTitle()
     val displaySubtitle = downloadDisplaySubtitle(
         item = item,
         displayTitle = displayTitle,
     )
+    val cardShape = RoundedCornerShape(rememberPosterCardStyleUiState().cornerRadiusDp.dp)
 
-    Surface(
-        modifier = Modifier
+    Row(
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(cardShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = 0.1f),
+                shape = cardShape,
+            )
             .clickable(enabled = item.isPlayable, onClick = onOpen),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            modifier = Modifier
+                .width(144.dp)
+                .height(81.dp)
+                .background(MaterialTheme.colorScheme.surface),
+        ) {
+            item.rowImageUrl?.let { imageUrl ->
+                NuvioAsyncImage(
+                    model = imageUrl,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .weight(1f)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = displayTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = displaySubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = statusText(item),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    when (item.status) {
-                        DownloadStatus.Downloading -> {
-                            IconButton(onClick = onPause) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Pause,
-                                    contentDescription = stringResource(Res.string.compose_action_pause),
-                                )
-                            }
-                        }
-                        DownloadStatus.Paused -> {
-                            IconButton(onClick = onResume) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = stringResource(Res.string.action_resume),
-                                )
-                            }
-                        }
-                        DownloadStatus.Failed -> {
-                            IconButton(onClick = onRetry) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = stringResource(Res.string.action_retry),
-                                )
-                            }
-                        }
-                        DownloadStatus.Completed -> {
-                            IconButton(onClick = onOpen) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = stringResource(Res.string.action_play),
-                                )
-                            }
-                        }
-                    }
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = stringResource(Res.string.action_delete),
-                        )
-                    }
-                }
+            Text(
+                text = displayTitle,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (displaySubtitle.isNotBlank()) {
+                Text(
+                    text = displaySubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
+            Text(
+                text = downloadStatusText(item),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
 
             if (item.status == DownloadStatus.Downloading) {
+                Spacer(modifier = Modifier.height(4.dp))
                 if (item.totalBytes != null && item.totalBytes > 0L) {
                     LinearProgressIndicator(
-                        progress = item.progressFraction,
+                        progress = { item.progressFraction },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
@@ -451,6 +438,52 @@ private fun DownloadRow(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+            }
+        }
+
+        Row(
+            modifier = Modifier.padding(end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            when (item.status) {
+                DownloadStatus.Downloading -> {
+                    IconButton(onClick = { DownloadsRepository.pauseDownload(item.id) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Pause,
+                            contentDescription = stringResource(Res.string.compose_action_pause),
+                        )
+                    }
+                }
+                DownloadStatus.Paused -> {
+                    IconButton(onClick = { DownloadsRepository.resumeDownload(item.id) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(Res.string.action_resume),
+                        )
+                    }
+                }
+                DownloadStatus.Failed -> {
+                    IconButton(onClick = { DownloadsRepository.retryDownload(item.id) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(Res.string.action_retry),
+                        )
+                    }
+                }
+                DownloadStatus.Completed -> {
+                    IconButton(onClick = onOpen) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(Res.string.action_play),
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = stringResource(Res.string.action_delete),
+                )
             }
         }
     }
@@ -464,7 +497,7 @@ private fun DownloadItem.displayTitle(): String =
     }
 
 @Composable
-private fun downloadDisplaySubtitle(
+internal fun downloadDisplaySubtitle(
     item: DownloadItem,
     displayTitle: String,
 ): String {
@@ -487,18 +520,22 @@ private fun downloadDisplaySubtitle(
 }
 
 @Composable
-private fun SectionTitle(title: String) {
+private fun DownloadsSectionTitle(
+    title: String,
+    modifier: Modifier = Modifier,
+) {
     Text(
         text = title,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontWeight = FontWeight.SemiBold,
+        modifier = modifier.padding(top = 8.dp),
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.nuvio.colors.textPrimary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
 }
 
 @Composable
-private fun statusText(item: DownloadItem): String {
+internal fun downloadStatusText(item: DownloadItem): String {
     val size = if (item.totalBytes != null && item.totalBytes > 0L) {
         "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}"
     } else {

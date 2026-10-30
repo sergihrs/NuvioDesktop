@@ -627,15 +627,12 @@
     <string name="detail_tab_trailer">Trailer</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Trailer</string>
-    <string name="downloads_empty_episodes">Không có tập phim đã hoàn tất nào</string>
     <string name="downloads_empty_title">Không có tải xuống nào</string>
-    <string name="downloads_episode_count">%1$d tập đã tải xuống</string>
     <string name="downloads_open_directory">Mở thư mục tải xuống</string>
     <string name="downloads_open_directory_failed">Không thể mở thư mục tải xuống</string>
     <string name="downloads_section_active">Đang hoạt động</string>
     <string name="downloads_section_movies">Phim</string>
     <string name="downloads_section_shows">Chương trình</string>
-    <string name="downloads_show_downloads">Hiển thị nội dung tải xuống</string>
     <string name="downloads_status_completed">Đã hoàn tất • %1$s</string>
     <string name="downloads_status_downloading">Đang tải • %1$s</string>
     <string name="downloads_status_failed">Thất bại</string>
@@ -1911,7 +1908,6 @@
     <string name="details_episode_badge_file">TỆP</string>
     <string name="downloads_enqueue_missing_url">Không có sẵn liên kết phát trực tiếp</string>
     <string name="downloads_enqueue_replaced">Đã thay thế lượt tải trước</string>
-    <string name="downloads_enqueue_started">Đã bắt đầu tải xuống</string>
     <string name="downloads_enqueue_unsupported_format">Định dạng luồng không hỗ trợ tải xuống</string>
     <string name="downloads_error_empty_body">Nội dung phản hồi trống</string>
     <string name="downloads_error_finalize_failed">Không thể hoàn tất tệp tải xuống</string>

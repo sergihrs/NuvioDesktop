@@ -86,16 +86,13 @@ data class PartyRoute(
 ) : SettingsDestinationRoute
 
 @Serializable
-data class DownloadsRoute(override val title: String = "") : AppRoute {
-    override val preferredTabName: String
-        get() = "Library"
-}
-
-@Serializable
 data class DownloadShowRoute(
     val showId: String,
     override val title: String,
-) : AppRoute
+) : AppRoute {
+    override val preferredTabName: String
+        get() = "Library"
+}
 
 @Serializable
 data class AddonsSettingsRoute(override val title: String = "") : SettingsDestinationRoute

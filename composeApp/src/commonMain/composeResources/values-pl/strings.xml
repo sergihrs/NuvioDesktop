@@ -478,13 +478,10 @@
     <string name="detail_tab_trailer">Zwiastun</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Zwiastuny</string>
-    <string name="downloads_empty_episodes">Brak pobranych odcinków</string>
     <string name="downloads_empty_title">Brak pobranych plików</string>
-    <string name="downloads_episode_count">%1$d pobranych odcinków</string>
     <string name="downloads_section_active">Aktywne</string>
     <string name="downloads_section_movies">Filmy</string>
     <string name="downloads_section_shows">Seriale</string>
-    <string name="downloads_show_downloads">Pokaż pobrane</string>
     <string name="downloads_status_completed">Ukończone • %1$s</string>
     <string name="downloads_status_downloading">Pobieranie • %1$s</string>
     <string name="downloads_status_failed">Niepowodzenie</string>
@@ -1396,7 +1393,6 @@
     <string name="details_episode_badge_file">PLIK</string>
     <string name="downloads_enqueue_missing_url">Brak bezpośredniego linku strumienia</string>
     <string name="downloads_enqueue_replaced">Zastąpiono poprzednie pobieranie</string>
-    <string name="downloads_enqueue_started">Pobieranie rozpoczęte</string>
     <string name="downloads_enqueue_unsupported_format">Nieobsługiwany format strumienia do pobrania</string>
     <string name="downloads_error_empty_body">Pusta treść odpowiedzi</string>
     <string name="downloads_error_http_failed">Żądanie nie powiodło się z kodem HTTP %1$d</string>

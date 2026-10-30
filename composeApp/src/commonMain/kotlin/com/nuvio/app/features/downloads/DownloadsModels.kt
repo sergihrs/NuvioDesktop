@@ -7,7 +7,6 @@ import kotlinx.coroutines.runBlocking
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.downloads_enqueue_missing_url
 import nuvio.composeapp.generated.resources.downloads_enqueue_replaced
-import nuvio.composeapp.generated.resources.downloads_enqueue_started
 import nuvio.composeapp.generated.resources.downloads_enqueue_unsupported_format
 import org.jetbrains.compose.resources.getString
 
@@ -78,6 +77,10 @@ data class DownloadItem(
         } else {
             "${parentMetaId.trim()}|movie"
         }
+
+    /** The episode still, else the title's backdrop or poster; null means a placeholder. */
+    val rowImageUrl: String?
+        get() = listOf(episodeThumbnail, background, poster).firstOrNull { !it.isNullOrBlank() }
 }
 
 /** Where a torrent download's file comes from; its [DownloadItem.sourceUrl] is then a magnet link. */
@@ -99,15 +102,51 @@ data class DownloadsUiState(
         get() = items.filter { it.status == DownloadStatus.Completed }
 }
 
+/** The downloads of one movie or show, shown as one poster card in the Library. */
+internal data class DownloadGroup(
+    val parentMetaId: String,
+    val title: String,
+    val poster: String?,
+    val items: List<DownloadItem>,
+) {
+    val isShow: Boolean
+        get() = items.any(DownloadItem::isEpisode)
+
+    val isDownloading: Boolean
+        get() = items.any { it.status == DownloadStatus.Downloading }
+}
+
+internal fun List<DownloadItem>.groupedByTitle(): List<DownloadGroup> =
+    groupBy { it.parentMetaId }
+        .map { (parentMetaId, items) ->
+            DownloadGroup(
+                parentMetaId = parentMetaId,
+                title = items.first().title,
+                poster = items.firstNotNullOfOrNull { item ->
+                    listOf(item.poster, item.background).firstOrNull { !it.isNullOrBlank() }
+                },
+                items = items.sortedForSeriesDownloads(),
+            )
+        }
+        .sortedWith(compareBy<DownloadGroup> { it.title.trim().lowercase() }.thenBy { it.parentMetaId })
+
+/** Movies first, then one section per season with specials (season 0) ahead of the rest. */
+internal fun List<DownloadItem>.groupedBySeason(): List<Pair<Int?, List<DownloadItem>>> =
+    groupBy { item -> item.seasonNumber.takeIf { item.isEpisode } }
+        .toList()
+        .sortedBy { (season, _) -> season ?: -1 }
+        .map { (season, items) -> season to items.sortedForSeriesDownloads() }
+
 enum class DownloadEnqueueResult {
     Started,
     Replaced,
     MissingUrl,
     UnsupportedFormat;
 
-    fun toastMessage(): String = runBlocking {
+    /** Null when the download prompt alone reports the result. */
+    fun toastMessage(): String? = runBlocking {
         when (this@DownloadEnqueueResult) {
-            Started -> getString(Res.string.downloads_enqueue_started)
+            Started -> null
             Replaced -> getString(Res.string.downloads_enqueue_replaced)
             MissingUrl -> getString(Res.string.downloads_enqueue_missing_url)
             UnsupportedFormat -> getString(Res.string.downloads_enqueue_unsupported_format)
