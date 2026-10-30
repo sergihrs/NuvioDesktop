@@ -61,6 +61,7 @@ import com.nuvio.app.core.ui.ScreenActivityEffect
 import com.nuvio.app.core.i18n.localizedByteUnit
 import com.nuvio.app.core.network.NetworkCondition
 import com.nuvio.app.core.network.NetworkStatusRepository
+import com.nuvio.app.core.ui.DesktopPageHeaderGap
 import com.nuvio.app.core.ui.DisintegrationRequest
 import com.nuvio.app.core.ui.NuvioDropdownChip
 import com.nuvio.app.core.ui.NuvioDropdownOption
@@ -410,6 +411,9 @@ fun LibraryScreen(
                                 }
                             },
                         )
+                        if (isDesktop) {
+                            Spacer(modifier = Modifier.height(DesktopPageHeaderGap))
+                        }
                         LibrarySourceSwitch(
                             selectedMode = sourceMode,
                             showServers = hasServers,
