@@ -147,6 +147,8 @@ internal fun TabletPageHeader(
             }
             Text(
                 text = title,
+                // Lines this smaller title's top up with the sidebar's "Settings" title next to the pane.
+                modifier = Modifier.padding(top = NuvioTokens.Space.s4),
                 style = MaterialTheme.typography.headlineLarge,
                 color = tokens.colors.textPrimary,
                 fontWeight = FontWeight.SemiBold,

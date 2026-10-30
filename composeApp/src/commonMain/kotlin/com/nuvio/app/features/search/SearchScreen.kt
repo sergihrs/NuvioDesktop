@@ -47,6 +47,7 @@ import com.nuvio.app.core.network.NetworkStatusRepository
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioNetworkOfflineCard
+import com.nuvio.app.core.ui.DesktopPageHeaderGap
 import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.nuvioConsumePointerEvents
 import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
@@ -279,7 +280,9 @@ fun SearchScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                         topPadding = topChromePadding,
                     )
-                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(6.dp))
+                    androidx.compose.foundation.layout.Spacer(
+                        modifier = Modifier.height(if (isDesktop) DesktopPageHeaderGap else 6.dp),
+                    )
                     androidx.compose.foundation.layout.Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         NuvioInputField(
                             value = query,

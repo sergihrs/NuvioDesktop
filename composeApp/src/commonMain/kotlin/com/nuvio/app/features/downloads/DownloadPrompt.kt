@@ -44,6 +44,7 @@ fun DownloadPrompt(
         progressFraction = shownItem?.progressFraction ?: 0f,
         actionLabel = stringResource(Res.string.compose_settings_root_downloads_title),
         actionIcon = Icons.Rounded.Download,
+        plainActionIcon = true,
         dismissLabel = stringResource(Res.string.action_close),
         onAction = {
             DownloadsRepository.dismissPrompt()

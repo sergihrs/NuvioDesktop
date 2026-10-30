@@ -16,3 +16,6 @@ internal fun desktopPageHorizontalPaddingForWidth(maxWidthDp: Float): Dp =
         maxWidthDp >= 768f -> 24.dp
         else -> 16.dp
     }
+
+/** Gap between a desktop page's title header and the control row under it (Library chips, Search field). */
+internal val DesktopPageHeaderGap: Dp = 16.dp

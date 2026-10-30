@@ -73,6 +73,8 @@ fun NuvioFloatingPrompt(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     actionIcon: ImageVector = Icons.Rounded.PlayArrow,
+    // Draws [actionIcon] as a plain icon, not a button of its own; tapping the prompt still runs [onAction].
+    plainActionIcon: Boolean = false,
     dismissLabel: String? = null,
     autoDismissMs: Long = AutoDismissDelayMs,
 ) {
@@ -245,16 +247,25 @@ fun NuvioFloatingPrompt(
                             modifier = Modifier.size(NuvioTokens.Space.s40 + NuvioTokens.Space.s2),
                             contentAlignment = Alignment.Center,
                         ) {
-                            FilledIconButton(
-                                onClick = actionWithHaptic,
-                                modifier = Modifier.size(NuvioTokens.Space.s40 + NuvioTokens.Space.s2),
-                                shape = tokens.shapes.avatar,
-                            ) {
+                            if (plainActionIcon) {
                                 Icon(
                                     imageVector = actionIcon,
                                     contentDescription = actionLabel,
+                                    tint = tokens.colors.textMuted,
                                     modifier = Modifier.size(tokens.icons.md),
                                 )
+                            } else {
+                                FilledIconButton(
+                                    onClick = actionWithHaptic,
+                                    modifier = Modifier.size(NuvioTokens.Space.s40 + NuvioTokens.Space.s2),
+                                    shape = tokens.shapes.avatar,
+                                ) {
+                                    Icon(
+                                        imageVector = actionIcon,
+                                        contentDescription = actionLabel,
+                                        modifier = Modifier.size(tokens.icons.md),
+                                    )
+                                }
                             }
                         }
 
