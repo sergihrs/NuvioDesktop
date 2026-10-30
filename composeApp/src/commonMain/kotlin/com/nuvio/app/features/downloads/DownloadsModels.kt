@@ -45,6 +45,14 @@ data class DownloadItem(
     val sourceSubtitles: List<StreamSubtitle> = emptyList(),
     // Normalized codes of the subtitle languages to save; null saves every language.
     val subtitleLanguages: List<String>? = null,
+    // The title's original language, so offline playback can still pick the original audio.
+    val contentLanguage: String? = null,
+    // Normalized languages of the file's audio tracks; null until the finished file was read.
+    val audioLanguages: List<String>? = null,
+    // Normalized languages of the subtitles saved with the file; null until the finished download was checked.
+    val savedSubtitleLanguages: List<String>? = null,
+    // File names of the artwork copies kept with the file, by remote URL.
+    val localArtwork: Map<String, String> = emptyMap(),
     val localFileUri: String? = null,
     val fileName: String,
     val status: DownloadStatus,
@@ -80,7 +88,15 @@ data class DownloadItem(
 
     /** The episode still, else the title's backdrop or poster; null means a placeholder. */
     val rowImageUrl: String?
-        get() = listOf(episodeThumbnail, background, poster).firstOrNull { !it.isNullOrBlank() }
+        get() = artwork(listOf(episodeThumbnail, background, poster).firstOrNull { !it.isNullOrBlank() })
+
+    /** The local copy of one of the item's artwork URLs when there is one, else the URL. */
+    fun artwork(url: String?): String? = url?.let { localArtworkUri(it) ?: it }
+
+    fun localArtworkUri(url: String): String? {
+        val fileName = localArtwork[url] ?: return null
+        return localFileUri?.let { DownloadArtwork.fileUri(it, fileName) }
+    }
 }
 
 /** Where a torrent download's file comes from; its [DownloadItem.sourceUrl] is then a magnet link. */
@@ -124,7 +140,7 @@ internal fun List<DownloadItem>.groupedByTitle(): List<DownloadGroup> =
                 title = items.first().title,
                 poster = items.firstNotNullOfOrNull { item ->
                     listOf(item.poster, item.background).firstOrNull { !it.isNullOrBlank() }
-                },
+                }?.let { url -> items.firstNotNullOfOrNull { it.localArtworkUri(url) } ?: url },
                 items = items.sortedForSeriesDownloads(),
             )
         }

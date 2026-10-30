@@ -79,6 +79,31 @@ class DownloadGroupingTest {
     }
 
     @Test
+    fun savedArtworkIsShownFromItsLocalCopy() {
+        val video = "file:/downloads/Show%20S01E01_e1.mkv"
+        val item = download("e1", "tt2", "Show", poster = "https://img/poster.jpg", thumbnail = "https://img/still.jpg")
+            .copy(localArtwork = mapOf("https://img/still.jpg" to "still.jpg"), localFileUri = video)
+
+        assertEquals("$video.artwork/still.jpg", item.rowImageUrl)
+        assertEquals("https://img/poster.jpg", item.artwork(item.poster))
+        assertEquals("https://img/still.jpg", item.copy(localFileUri = null).rowImageUrl)
+        assertFalse(DownloadArtwork.isSaved(item))
+        assertTrue(DownloadArtwork.isSaved(item.copy(poster = " ")))
+    }
+
+    @Test
+    fun theCardPrefersAnEpisodeThatHasThePosterSaved() {
+        val video = "file:/downloads/e2.mkv"
+        val group = listOf(
+            download("e1", "tt2", "Show", season = 1, episode = 1, poster = "https://img/poster.jpg"),
+            download("e2", "tt2", "Show", season = 1, episode = 2, poster = "https://img/poster.jpg")
+                .copy(localArtwork = mapOf("https://img/poster.jpg" to "poster.jpg"), localFileUri = video),
+        ).groupedByTitle().single()
+
+        assertEquals("$video.artwork/poster.jpg", group.poster)
+    }
+
+    @Test
     fun aStartedDownloadIsReportedByThePromptAlone() {
         assertNull(DownloadEnqueueResult.Started.toastMessage())
     }

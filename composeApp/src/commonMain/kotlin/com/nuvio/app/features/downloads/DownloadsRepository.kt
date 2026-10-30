@@ -1,10 +1,18 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.details.MetaDetails
+import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.buildP2pMagnetUri
 import com.nuvio.app.features.player.addonSubtitleRequests
+import com.nuvio.app.features.player.normalizeLanguageCode
+import com.nuvio.app.features.player.resolveContentLanguage
 import com.nuvio.app.features.player.toSubtitleVideoParams
 import com.nuvio.app.features.streams.StreamItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +39,10 @@ object DownloadsRepository {
     private val activeHandles = mutableMapOf<String, DownloadsTaskHandle>()
     private var hasLoaded = false
     private var nextDownloadOrdinal = 0L
+
+    // One coroutine at a time touches [describing]; the work itself suspends on the network and the disk.
+    private val describeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    private val describing = mutableSetOf<String>()
 
     fun ensureLoaded() {
         if (hasLoaded) return
@@ -158,8 +170,7 @@ object DownloadsRepository {
         if (existing != null) {
             replacedExisting = true
             activeHandles.remove(existing.id)?.cancel()
-            DownloadsPlatformDownloader.removeFile(playableLocalFileUri(existing) ?: existing.localFileUri)
-            DownloadsPlatformDownloader.removePartialFile(existing.fileName)
+            removeDownloadFiles(existing)
             currentItems.removeAll { it.id == existing.id }
         }
 
@@ -203,6 +214,7 @@ object DownloadsRepository {
             ),
             sourceSubtitles = stream.externalSubtitles,
             subtitleLanguages = subtitleLanguages,
+            contentLanguage = MetaDetailsRepository.peek(parentMetaType, parentMetaId)?.originalLanguage(),
             localFileUri = null,
             fileName = fileName,
             status = DownloadStatus.Downloading,
@@ -285,8 +297,7 @@ object DownloadsRepository {
         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
 
         activeHandles.remove(downloadId)?.cancel()
-        DownloadsPlatformDownloader.removeFile(playableLocalFileUri(item) ?: item.localFileUri)
-        DownloadsPlatformDownloader.removePartialFile(item.fileName)
+        removeDownloadFiles(item)
 
         publish(_uiState.value.items.filterNot { it.id == downloadId })
         persist()
@@ -321,6 +332,7 @@ object DownloadsRepository {
         }
         normalized.filter { it.status == DownloadStatus.Downloading && it.id !in activeHandles }
             .forEach(::startDownload)
+        normalized.forEach(::describe)
     }
 
     private fun startDownload(item: DownloadItem, attempt: Int = 1) {
@@ -359,6 +371,7 @@ object DownloadsRepository {
                         updatedAtEpochMs = DownloadsClock.nowEpochMs(),
                     )
                 }
+                _uiState.value.items.firstOrNull { it.id == item.id }?.let(::describe)
             },
             onFailure = onFailure@ { message ->
                 activeHandles.remove(item.id)
@@ -389,6 +402,52 @@ object DownloadsRepository {
         )
 
         activeHandles[item.id] = handle
+    }
+
+    /**
+     * Fills in what a finished download needs offline: copies of its artwork, the title's original language for
+     * the audio choice, and the languages of its audio tracks and saved subtitles. Whatever can't be had now (no
+     * network) is tried again the next time the downloads load.
+     */
+    private fun describe(item: DownloadItem) {
+        if (!item.needsDescription()) return
+        describeScope.launch {
+            if (!describing.add(item.id)) return@launch
+            try {
+                val current = _uiState.value.items.firstOrNull { it.id == item.id } ?: return@launch
+                val localFileUri = current.localFileUri ?: return@launch
+                val localArtwork = DownloadArtwork.save(current, localFileUri)
+                val contentLanguage = current.contentLanguage
+                    ?: MetaDetailsRepository.fetch(current.parentMetaType, current.parentMetaId)?.originalLanguage()
+                val audioLanguages = current.audioLanguages
+                    ?: DownloadsPlatformDownloader.readFileStart(localFileUri, MatroskaAudioLanguages.HeadBytes)
+                        ?.let(MatroskaAudioLanguages::read)
+                        .orEmpty()
+                val savedSubtitleLanguages = current.savedSubtitleLanguages
+                    ?: DownloadSubtitles.localSubtitles(localFileUri)
+                        .mapNotNull { normalizeLanguageCode(it.language) }
+                        .distinct()
+                mutateItem(item.id) { latest ->
+                    latest.copy(
+                        localArtwork = localArtwork,
+                        contentLanguage = contentLanguage,
+                        audioLanguages = audioLanguages,
+                        savedSubtitleLanguages = savedSubtitleLanguages,
+                    )
+                }
+                // Deleted while this ran: drop the artwork it saved.
+                if (_uiState.value.items.none { it.id == item.id }) DownloadArtwork.remove(localFileUri)
+            } finally {
+                describing.remove(item.id)
+            }
+        }
+    }
+
+    private fun removeDownloadFiles(item: DownloadItem) {
+        val localFileUri = playableLocalFileUri(item) ?: item.localFileUri
+        DownloadsPlatformDownloader.removeFile(localFileUri)
+        DownloadsPlatformDownloader.removePartialFile(item.fileName)
+        localFileUri?.let(DownloadArtwork::remove)
     }
 
     private fun mutateItem(downloadId: String, transform: (DownloadItem) -> DownloadItem) {
@@ -461,6 +520,11 @@ object DownloadsRepository {
         }
     }
 
+    private fun DownloadItem.needsDescription(): Boolean =
+        status == DownloadStatus.Completed &&
+            (contentLanguage == null || audioLanguages == null || savedSubtitleLanguages == null ||
+                !DownloadArtwork.isSaved(this))
+
     private fun DownloadItem.hasPlayableLocalFile(): Boolean =
         status == DownloadStatus.Completed &&
             DownloadsPlatformDownloader.resolveLocalFileUri(
@@ -492,6 +556,8 @@ private object DownloadsCodec {
             ),
         )
 }
+
+private fun MetaDetails.originalLanguage(): String? = resolveContentLanguage(language, country)
 
 /** A torrent-only stream the platform can download through the torrent engine, if the user enabled P2P. */
 private fun StreamItem.downloadTorrentSource(): DownloadTorrentSource? {

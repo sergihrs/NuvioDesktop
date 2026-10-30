@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.takeWhile
 import java.io.File
+import java.io.RandomAccessFile
 import java.net.URI
 
 internal actual object DownloadsPlatformDownloader {
@@ -100,6 +101,15 @@ internal actual object DownloadsPlatformDownloader {
         val localFile = File(downloadsDir, fileName)
         return localFile.takeIf { it.exists() }?.toURI()?.toString()
     }
+
+    actual fun readFileStart(localFileUri: String, maxBytes: Int): ByteArray? =
+        runCatching {
+            localFileUri.toLocalFileOrNull()?.let { file ->
+                RandomAccessFile(file, "r").use { input ->
+                    ByteArray(minOf(maxBytes.toLong(), input.length()).toInt()).also(input::readFully)
+                }
+            }
+        }.getOrNull()
 
     actual fun openDownloadsDirectory(): Boolean {
         val context = appContext ?: return false
