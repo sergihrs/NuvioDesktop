@@ -43,8 +43,8 @@ data class DownloadItem(
     val sourceResponseHeaders: Map<String, String> = emptyMap(),
     val subtitleRequests: List<SubtitleAddonRequest> = emptyList(),
     val sourceSubtitles: List<StreamSubtitle> = emptyList(),
-    // Normalized codes of the subtitle languages to save; null saves every language. Forced subtitles are saved
-    // whatever the languages.
+    // Normalized codes of the user's subtitle languages, saved as the download starts; the subtitles of its audio
+    // languages follow once it has finished. Null in older downloads.
     val subtitleLanguages: List<String>? = null,
     // The title's original language, so offline playback can still pick the original audio.
     val contentLanguage: String? = null,

@@ -4,8 +4,11 @@ import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.buildP2pMagnetUri
+import com.nuvio.app.features.player.DeviceLanguagePreferences
+import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.player.addonSubtitleRequests
 import com.nuvio.app.features.player.resolveContentLanguage
+import com.nuvio.app.features.player.resolvePreferredSubtitleLanguageTargets
 import com.nuvio.app.features.player.toSubtitleVideoParams
 import com.nuvio.app.features.streams.StreamItem
 import kotlinx.coroutines.CoroutineScope
@@ -147,7 +150,6 @@ object DownloadsRepository {
         episodeTitle: String?,
         episodeThumbnail: String?,
         stream: StreamItem,
-        subtitleLanguages: List<String>? = null,
     ): DownloadEnqueueResult {
         ensureLoaded()
 
@@ -218,7 +220,7 @@ object DownloadsRepository {
                 videoParams = stream.behaviorHints.toSubtitleVideoParams(),
             ),
             sourceSubtitles = stream.externalSubtitles,
-            subtitleLanguages = subtitleLanguages,
+            subtitleLanguages = preferredSubtitleLanguages(),
             contentLanguage = MetaDetailsRepository.peek(parentMetaType, parentMetaId)?.originalLanguage(),
             localFileUri = null,
             fileName = fileName,
@@ -413,7 +415,8 @@ object DownloadsRepository {
 
     /**
      * Fills in what a finished download needs offline: copies of its artwork, the title's original language for
-     * the audio choice, and the languages of its audio and subtitles, saved and built in. Whatever can't be had now
+     * the audio choice, the subtitles of its audio languages, and the languages of its audio and subtitles, saved
+     * and built in. Whatever can't be had now
      * (no network) is tried again the next time the downloads load.
      */
     private fun describe(item: DownloadItem) {
@@ -430,7 +433,11 @@ object DownloadsRepository {
                     val fileLanguages = DownloadsPlatformDownloader
                         .readFileStart(localFileUri, MatroskaTracks.HeadBytes)
                         ?.let(MatroskaTracks::read)
-                    // The subtitles the user picked come first, then the file's own.
+                    // The file now tells the languages it speaks (else take the original one): save their subtitles.
+                    val audioLanguages = fileLanguages?.audio?.ifEmpty { null } ?: listOfNotNull(contentLanguage)
+                    val subtitleLanguages = current.subtitleLanguages.orEmpty() + audioLanguages
+                    DownloadSubtitles.prepare(current, localFileUri, subtitleLanguages)
+                    // The saved subtitles come first, then the file's own.
                     DownloadSubtitles.savedLanguages(localFileUri) + (fileLanguages ?: DownloadLanguages())
                 }
                 mutateItem(item.id) { latest ->
@@ -440,8 +447,11 @@ object DownloadsRepository {
                         languages = languages,
                     )
                 }
-                // Deleted while this ran: drop the artwork it saved.
-                if (_uiState.value.items.none { it.id == item.id }) DownloadArtwork.remove(localFileUri)
+                // Deleted while this ran: drop the artwork and subtitles it saved.
+                if (_uiState.value.items.none { it.id == item.id }) {
+                    DownloadArtwork.remove(localFileUri)
+                    DownloadSubtitleStorage(localFileUri).remove()
+                }
             } finally {
                 describing.remove(item.id)
             }
@@ -582,6 +592,17 @@ private object DownloadsCodec {
 }
 
 private fun MetaDetails.originalLanguage(): String? = resolveContentLanguage(language, country)
+
+/** The subtitle languages of the player settings. */
+private fun preferredSubtitleLanguages(): List<String> {
+    PlayerSettingsRepository.ensureLoaded()
+    val settings = PlayerSettingsRepository.uiState.value
+    return resolvePreferredSubtitleLanguageTargets(
+        preferredSubtitleLanguage = settings.preferredSubtitleLanguage,
+        secondaryPreferredSubtitleLanguage = settings.secondaryPreferredSubtitleLanguage,
+        deviceLanguages = DeviceLanguagePreferences.preferredLanguageCodes(),
+    )
+}
 
 /** A torrent-only stream the platform can download through the torrent engine, if the user enabled P2P. */
 private fun StreamItem.downloadTorrentSource(): DownloadTorrentSource? {

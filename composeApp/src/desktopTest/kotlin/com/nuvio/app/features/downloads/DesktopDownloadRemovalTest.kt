@@ -2,7 +2,6 @@ package com.nuvio.app.features.downloads
 
 import com.nuvio.app.core.storage.DesktopStorage
 import com.nuvio.app.features.streams.StreamItem
-import com.nuvio.app.features.streams.StreamSubtitle
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CompletableDeferred
@@ -131,7 +130,7 @@ class DesktopDownloadRemovalTest {
 
     @Test
     fun deletingACompletedDownloadRemovesItsFileSubtitlesAndArtwork(): Unit = runBlocking {
-        val id = enqueue(subtitles = listOf(StreamSubtitle(server.url("/en.srt"), "en", "English")))
+        val id = enqueue()
         val request = server.nextRequest()
         request.sendHeaders()
         request.send(BODY.size)
@@ -139,7 +138,7 @@ class DesktopDownloadRemovalTest {
         awaitCondition { item(id)?.status == DownloadStatus.Completed }
         val video = File(URI(assertNotNull(item(id)?.localFileUri)))
         DownloadArtworkStorage("${video.toURI()}.artwork").write("poster.jpg", byteArrayOf(1))
-        assertTrue(File(downloadsDir, "${video.name}.subtitles").isDirectory)
+        DownloadSubtitleStorage(video.toURI().toString()).write("0.srt", SRT)
 
         DownloadsRepository.cancelDownload(id)
 
@@ -201,7 +200,7 @@ class DesktopDownloadRemovalTest {
             onPaused = { outcome.complete("paused") },
         )
 
-    private fun enqueue(subtitles: List<StreamSubtitle> = emptyList()): String {
+    private fun enqueue(): String {
         DownloadsRepository.enqueueFromStream(
             contentType = "movie",
             videoId = "tt1",
@@ -220,7 +219,6 @@ class DesktopDownloadRemovalTest {
                 url = server.url("/video.mkv"),
                 addonName = "Test",
                 addonId = "test",
-                externalSubtitles = subtitles,
             ),
         )
         return DownloadsRepository.uiState.value.items.single().id
@@ -250,7 +248,7 @@ class DesktopDownloadRemovalTest {
         }
     }
 
-    /** Serves [BODY] at /video.mkv, one exchange at a time under the test's control, and a subtitle at /en.srt. */
+    /** Serves [BODY] at /video.mkv, one exchange at a time under the test's control. */
     private class VideoServer : AutoCloseable {
         private val requests = LinkedBlockingQueue<VideoRequest>()
         private val open = mutableListOf<VideoRequest>()
@@ -261,11 +259,6 @@ class DesktopDownloadRemovalTest {
                 synchronized(open) { open += request }
                 requests.put(request)
                 request.awaitFinish()
-            }
-            createContext("/en.srt") { exchange ->
-                val bytes = SRT.toByteArray()
-                exchange.sendResponseHeaders(200, bytes.size.toLong())
-                exchange.responseBody.use { it.write(bytes) }
             }
             start()
         }
