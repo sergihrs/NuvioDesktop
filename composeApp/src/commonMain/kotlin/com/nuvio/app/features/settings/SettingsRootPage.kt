@@ -41,6 +41,7 @@ import nuvio.composeapp.generated.resources.compose_settings_root_switch_profile
 import nuvio.composeapp.generated.resources.compose_settings_root_switch_profile_title
 import nuvio.composeapp.generated.resources.compose_settings_root_tracking_description
 import nuvio.composeapp.generated.resources.compose_settings_root_about_section
+import nuvio.composeapp.generated.resources.compose_settings_root_account_section
 import nuvio.composeapp.generated.resources.compose_settings_root_advanced_description
 import nuvio.composeapp.generated.resources.compose_settings_page_content_discovery
 import nuvio.composeapp.generated.resources.compose_settings_page_tracking
@@ -74,44 +75,48 @@ internal fun LazyListScope.settingsRootContent(
     onWatchPartyClick: (() -> Unit)? = null,
     showSupportersContributorsPage: Boolean = true,
 ) {
-    // No section label here: it would only repeat the card's own "Account" row.
     item {
-        SettingsGroup(isTablet = isTablet) {
-            if (onSwitchProfileClick != null) {
+        SettingsSection(
+            title = stringResource(Res.string.compose_settings_root_account_section),
+            isTablet = isTablet,
+        ) {
+            SettingsGroup(isTablet = isTablet) {
+                if (onSwitchProfileClick != null) {
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.compose_settings_root_switch_profile_title),
+                        description = stringResource(Res.string.compose_settings_root_switch_profile_description),
+                        icon = Icons.Rounded.People,
+                        isTablet = isTablet,
+                        onClick = onSwitchProfileClick,
+                    )
+                    SettingsGroupDivider(isTablet = isTablet)
+                }
                 SettingsNavigationRow(
-                    title = stringResource(Res.string.compose_settings_root_switch_profile_title),
-                    description = stringResource(Res.string.compose_settings_root_switch_profile_description),
-                    icon = Icons.Rounded.People,
+                    title = stringResource(Res.string.compose_settings_page_account),
+                    description = stringResource(Res.string.compose_settings_root_account_description),
+                    icon = Icons.Rounded.AccountCircle,
                     isTablet = isTablet,
-                    onClick = onSwitchProfileClick,
+                    onClick = onAccountClick,
                 )
-                SettingsGroupDivider(isTablet = isTablet)
-            }
-            SettingsNavigationRow(
-                title = stringResource(Res.string.compose_settings_page_account),
-                description = stringResource(Res.string.compose_settings_root_account_description),
-                icon = Icons.Rounded.AccountCircle,
-                isTablet = isTablet,
-                onClick = onAccountClick,
-            )
-            if (onWatchPartyClick != null) {
+                if (onWatchPartyClick != null) {
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.party_title),
+                        description = stringResource(Res.string.party_settings_description),
+                        icon = Icons.Rounded.Groups,
+                        isTablet = isTablet,
+                        onClick = onWatchPartyClick,
+                    )
+                }
                 SettingsGroupDivider(isTablet = isTablet)
                 SettingsNavigationRow(
-                    title = stringResource(Res.string.party_title),
-                    description = stringResource(Res.string.party_settings_description),
-                    icon = Icons.Rounded.Groups,
+                    title = stringResource(Res.string.compose_settings_page_tracking),
+                    description = stringResource(Res.string.compose_settings_root_tracking_description),
+                    icon = Icons.Default.Sync,
                     isTablet = isTablet,
-                    onClick = onWatchPartyClick,
+                    onClick = onTrackingClick,
                 )
             }
-            SettingsGroupDivider(isTablet = isTablet)
-            SettingsNavigationRow(
-                title = stringResource(Res.string.compose_settings_page_tracking),
-                description = stringResource(Res.string.compose_settings_root_tracking_description),
-                icon = Icons.Default.Sync,
-                isTablet = isTablet,
-                onClick = onTrackingClick,
-            )
         }
     }
     item {
