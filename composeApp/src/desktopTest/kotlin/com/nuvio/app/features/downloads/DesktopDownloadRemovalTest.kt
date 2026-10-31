@@ -202,23 +202,23 @@ class DesktopDownloadRemovalTest {
 
     private fun enqueue(): String {
         DownloadsRepository.enqueueFromStream(
-            contentType = "movie",
-            videoId = "tt1",
-            parentMetaId = "tt1",
-            parentMetaType = "movie",
-            title = "Movie",
-            logo = null,
-            poster = null,
-            background = null,
-            seasonNumber = null,
-            episodeNumber = null,
-            episodeTitle = null,
-            episodeThumbnail = null,
-            stream = StreamItem(
-                name = "Movie 1080p",
-                url = server.url("/video.mkv"),
-                addonName = "Test",
-                addonId = "test",
+            DownloadRequest(
+                target = DownloadTarget(
+                    contentType = "movie",
+                    videoId = "tt1",
+                    parentMetaId = "tt1",
+                    parentMetaType = "movie",
+                    title = "Movie",
+                    logo = null,
+                    poster = null,
+                    background = null,
+                ),
+                stream = StreamItem(
+                    name = "Movie 1080p",
+                    url = server.url("/video.mkv"),
+                    addonName = "Test",
+                    addonId = "test",
+                ),
             ),
         )
         return DownloadsRepository.uiState.value.items.single().id

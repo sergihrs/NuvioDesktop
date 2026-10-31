@@ -1,5 +1,9 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.features.debrid.DirectDebridPlayableResult
+import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
+import com.nuvio.app.features.debrid.toastMessage
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
@@ -45,6 +49,9 @@ object DownloadsRepository {
     // One coroutine at a time touches [describing]; the work itself suspends on the network and the disk.
     private val describeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private val describing = mutableSetOf<String>()
+
+    // Downloads start here, so resolving their streams goes on after the screen that asked has closed.
+    private val startScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     fun ensureLoaded() {
         if (hasLoaded) return
@@ -136,22 +143,15 @@ object DownloadsRepository {
         return resolvedUri
     }
 
-    fun enqueueFromStream(
-        contentType: String,
-        videoId: String,
-        parentMetaId: String,
-        parentMetaType: String,
-        title: String,
-        logo: String?,
-        poster: String?,
-        background: String?,
-        seasonNumber: Int?,
-        episodeNumber: Int?,
-        episodeTitle: String?,
-        episodeThumbnail: String?,
-        stream: StreamItem,
-    ): DownloadEnqueueResult {
+    /** Starts [request]'s download, resolving a debrid stream to its file first; a problem shows as a toast. */
+    fun download(request: DownloadRequest) {
+        startScope.launch { resolveAndEnqueue(request)?.let(NuvioToastController::show) }
+    }
+
+    fun enqueueFromStream(request: DownloadRequest): DownloadEnqueueResult {
         ensureLoaded()
+        val target = request.target
+        val stream = request.stream
 
         val torrentSource = stream.downloadTorrentSource()
         val sourceUrl = torrentSource?.let { buildP2pMagnetUri(it.infoHash, it.trackers) }
@@ -166,9 +166,9 @@ object DownloadsRepository {
 
         val now = DownloadsClock.nowEpochMs()
         val logicalKey = buildLogicalKey(
-            parentMetaId = parentMetaId,
-            seasonNumber = seasonNumber,
-            episodeNumber = episodeNumber,
+            parentMetaId = target.parentMetaId,
+            seasonNumber = target.seasonNumber,
+            episodeNumber = target.episodeNumber,
         )
 
         var replacedExisting = false
@@ -183,10 +183,10 @@ object DownloadsRepository {
 
         val downloadId = nextDownloadId(now)
         val fileName = buildFileName(
-            title = title,
-            seasonNumber = seasonNumber,
-            episodeNumber = episodeNumber,
-            episodeTitle = episodeTitle,
+            title = target.title,
+            seasonNumber = target.seasonNumber,
+            episodeNumber = target.episodeNumber,
+            episodeTitle = target.episodeTitle,
             fallbackTitle = stream.streamLabel,
             sourceUrl = torrentSource?.filename ?: sourceUrl,
             downloadId = downloadId,
@@ -194,18 +194,18 @@ object DownloadsRepository {
 
         val item = DownloadItem(
             id = downloadId,
-            contentType = contentType,
-            parentMetaId = parentMetaId,
-            parentMetaType = parentMetaType,
-            videoId = videoId,
-            title = title,
-            logo = logo,
-            poster = poster,
-            background = background,
-            seasonNumber = seasonNumber,
-            episodeNumber = episodeNumber,
-            episodeTitle = episodeTitle,
-            episodeThumbnail = episodeThumbnail,
+            contentType = target.contentType,
+            parentMetaId = target.parentMetaId,
+            parentMetaType = target.parentMetaType,
+            videoId = target.videoId,
+            title = target.title,
+            logo = target.logo,
+            poster = target.poster,
+            background = target.background,
+            seasonNumber = target.seasonNumber,
+            episodeNumber = target.episodeNumber,
+            episodeTitle = target.episodeTitle,
+            episodeThumbnail = target.episodeThumbnail,
             streamTitle = stream.streamLabel,
             streamSubtitle = stream.streamSubtitle,
             providerName = stream.addonName,
@@ -215,13 +215,13 @@ object DownloadsRepository {
             sourceHeaders = sanitizeRequestHeaders(stream.behaviorHints.proxyHeaders?.request),
             sourceResponseHeaders = sanitizeResponseHeaders(stream.behaviorHints.proxyHeaders?.response),
             subtitleRequests = addonSubtitleRequests(
-                type = contentType,
-                videoId = videoId,
+                type = target.contentType,
+                videoId = target.videoId,
                 videoParams = stream.behaviorHints.toSubtitleVideoParams(),
             ),
             sourceSubtitles = stream.externalSubtitles,
             subtitleLanguages = preferredSubtitleLanguages(),
-            contentLanguage = MetaDetailsRepository.peek(parentMetaType, parentMetaId)?.originalLanguage(),
+            contentLanguage = MetaDetailsRepository.peek(target.parentMetaType, target.parentMetaId)?.originalLanguage(),
             localFileUri = null,
             fileName = fileName,
             status = DownloadStatus.Downloading,
@@ -340,6 +340,17 @@ object DownloadsRepository {
         normalized.filter { it.status == DownloadStatus.Downloading && it.id !in activeHandles }
             .forEach(::startDownload)
         normalized.forEach(::describe)
+    }
+
+    /** Resolves a debrid stream to the file of the request's episode, then enqueues it; returns what to tell the user. */
+    private suspend fun resolveAndEnqueue(request: DownloadRequest): String? {
+        val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(
+            stream = request.stream,
+            season = request.target.seasonNumber,
+            episode = request.target.episodeNumber,
+        )
+        if (resolved !is DirectDebridPlayableResult.Success) return resolved.toastMessage()
+        return enqueueFromStream(request.copy(stream = resolved.stream)).toastMessage()
     }
 
     private fun startDownload(item: DownloadItem, attempt: Int = 1) {
