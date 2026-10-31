@@ -249,7 +249,6 @@
   <string name="compose_settings_root_about_section">INFORMAZIONI</string>
   <string name="compose_settings_root_account_description">Gestisci il tuo account, disconnettiti o eliminalo.</string>
   <string name="compose_settings_root_account_section">ACCOUNT</string>
-  <string name="compose_settings_root_advanced_section">AVANZATE</string>
   <string name="compose_settings_root_appearance_description">Regola la presentazione della home e le preferenze visive.</string>
   <string name="compose_settings_root_check_updates_description">Controlla se ci sono nuove versioni dell'app.</string>
   <string name="compose_settings_root_check_updates_title">Verifica aggiornamenti</string>

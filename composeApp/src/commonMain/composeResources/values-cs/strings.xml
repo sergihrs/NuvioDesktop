@@ -442,7 +442,6 @@
     <string name="compose_settings_root_account_description">Stav účtu a synchronizace</string>
     <string name="compose_settings_root_account_section">ÚČET</string>
     <string name="compose_settings_root_advanced_description">Chování při spuštění a chování profilu.</string>
-    <string name="compose_settings_root_advanced_section">POKROČILÉ</string>
     <string name="compose_settings_root_appearance_description">Domů, streamy, sbírky a stránky podrobností</string>
     <string name="compose_settings_root_check_updates_description">Stáhnout nejnovější verzi</string>
     <string name="compose_settings_root_check_updates_title">Zkontrolovat aktualizace</string>

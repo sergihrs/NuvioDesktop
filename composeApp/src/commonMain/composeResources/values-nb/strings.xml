@@ -647,7 +647,6 @@
     <string name="compose_settings_root_account_description">Konto- og synkroniseringsstatus</string>
     <string name="compose_settings_root_account_section">KONTO</string>
     <string name="compose_settings_root_advanced_description">Oppstarts- og profilatferd.</string>
-    <string name="compose_settings_root_advanced_section">AVANSERT</string>
     <string name="compose_settings_root_appearance_description">Hjem-struktur og plakatstiler</string>
     <string name="compose_settings_root_check_updates_description">Last ned nyeste versjon</string>
     <string name="compose_settings_root_check_updates_title">Se etter oppdateringer</string>

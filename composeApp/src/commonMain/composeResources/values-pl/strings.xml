@@ -1565,7 +1565,6 @@
     <string name="compose_settings_page_streams">Źródła</string>
     <string name="settings_appearance_section_streams">ŹRÓDŁA</string>
     <string name="compose_settings_root_advanced_description">Uruchamianie i zachowanie profilu.</string>
-    <string name="compose_settings_root_advanced_section">ZAAWANSOWANE</string>
     <string name="compose_settings_root_streams_description">Wyświetlanie wyników źródeł i reguły badge URL.</string>
     <string name="detail_more_like_this_powered_by_tmdb">Napędzane przez TMDB</string>
     <string name="detail_more_like_this_powered_by_trakt">Napędzane przez Trakt</string>

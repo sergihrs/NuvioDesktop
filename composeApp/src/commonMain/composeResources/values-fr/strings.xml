@@ -434,7 +434,6 @@
     <string name="compose_settings_root_account_description">Gérez votre compte, déconnectez-vous ou supprimez-le.</string>
     <string name="compose_settings_root_account_section">COMPTE</string>
     <string name="compose_settings_root_advanced_description">Comportement au démarrage et des profils.</string>
-    <string name="compose_settings_root_advanced_section">AVANCÉ</string>
     <string name="compose_settings_root_appearance_description">Ajustez la présentation de l’accueil et les préférences visuelles.</string>
     <string name="compose_settings_root_check_updates_description">Rechercher de nouvelles versions de l’application.</string>
     <string name="compose_settings_root_check_updates_title">Vérifier les mises à jour</string>

@@ -527,7 +527,6 @@
     <string name="compose_settings_root_account_description">Administra tu cuenta, cierra sesión o elimínala.</string>
     <string name="compose_settings_root_account_section">CUENTA</string>
     <string name="compose_settings_root_advanced_description">Comportamiento de inicio y perfil.</string>
-    <string name="compose_settings_root_advanced_section">AVANZADO</string>
     <string name="compose_settings_root_appearance_description">Ajusta la presentación de inicio y las preferencias visuales.</string>
     <string name="compose_settings_root_check_updates_description">Buscar nuevas versiones de la app.</string>
     <string name="compose_settings_root_check_updates_title">Buscar actualizaciones</string>

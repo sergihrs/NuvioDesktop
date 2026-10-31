@@ -526,7 +526,6 @@
     <string name="compose_settings_root_account_description">Račun i status sinkronizacije</string>
     <string name="compose_settings_root_account_section">RAČUN</string>
     <string name="compose_settings_root_advanced_description">Pokretanje i ponašanje profila.</string>
-    <string name="compose_settings_root_advanced_section">NAPREDNO</string>
     <string name="compose_settings_root_appearance_description">Početna, streamovi, zbirke i stranice s pojedinostima</string>
     <string name="compose_settings_root_check_updates_description">Preuzmite najnovije izdanje</string>
     <string name="compose_settings_root_check_updates_title">Provjeri ažuriranja</string>

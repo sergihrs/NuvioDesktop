@@ -527,7 +527,6 @@
     <string name="compose_settings_root_account_description">অ্যাকাউন্ট এবং সিঙ্ক স্থিতি</string>
     <string name="compose_settings_root_account_section">অ্যাকাউন্ট</string>
     <string name="compose_settings_root_advanced_description">স্টার্টআপ এবং প্রোফাইল আচরণ।</string>
-    <string name="compose_settings_root_advanced_section">অ্যাডভান্সড</string>
     <string name="compose_settings_root_appearance_description">হোম, স্ট্রিম, কালেকশন, এবং বিস্তারিত পৃষ্ঠা</string>
     <string name="compose_settings_root_check_updates_description">সর্বশেষ রিলিজ ডাউনলোড করুন</string>
     <string name="compose_settings_root_check_updates_title">আপডেটের জন্য চেক করুন</string>
