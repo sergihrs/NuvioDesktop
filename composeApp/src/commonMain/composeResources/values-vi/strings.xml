@@ -530,7 +530,6 @@
     <string name="compose_settings_root_account_description">Tài khoản và trạng thái đồng bộ</string>
     <string name="compose_settings_root_account_section">TÀI KHOẢN</string>
     <string name="compose_settings_root_advanced_description">Cài đặt khi khởi động và quản lý hồ sơ.</string>
-    <string name="compose_settings_root_advanced_section">NÂNG CAO</string>
     <string name="compose_settings_root_appearance_description">Trang chủ, luồng, bộ sưu tập và trang chi tiết</string>
     <string name="compose_settings_root_check_updates_description">Tải xuống phiên bản mới nhất</string>
     <string name="compose_settings_root_check_updates_title">Kiểm tra cập nhật</string>

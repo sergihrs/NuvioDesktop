@@ -522,7 +522,6 @@
     <string name="compose_settings_root_account_description">Account- en synchronisatiestatus</string>
     <string name="compose_settings_root_account_section">ACCOUNT</string>
     <string name="compose_settings_root_advanced_description">Opstart- en profielgedrag.</string>
-    <string name="compose_settings_root_advanced_section">GEAVANCEERD</string>
     <string name="compose_settings_root_appearance_description">Home, streams, collecties en detailpagina's</string>
     <string name="compose_settings_root_check_updates_description">Download de laatste versie</string>
     <string name="compose_settings_root_check_updates_title">Controleren op updates</string>

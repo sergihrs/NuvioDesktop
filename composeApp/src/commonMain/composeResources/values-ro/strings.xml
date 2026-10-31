@@ -442,7 +442,6 @@
     <string name="compose_settings_root_account_description">Cont și starea sincronizării</string>
     <string name="compose_settings_root_account_section">CONT</string>
     <string name="compose_settings_root_advanced_description">Comportament pornire și profil.</string>
-    <string name="compose_settings_root_advanced_section">AVANSAT</string>
     <string name="compose_settings_root_appearance_description">Ecran principal, fluxuri, colecții și pagini de detalii</string>
     <string name="compose_settings_root_check_updates_description">Descarcă cea mai recentă versiune</string>
     <string name="compose_settings_root_check_updates_title">Caută actualizări</string>

@@ -77,6 +77,7 @@ class DownloadSubtitlesTest {
             sourceSubtitles = listOf(
                 StreamSubtitle(server.url("/french").toString(), "fr", "French", mapOf("Authorization" to "Bearer subtitle")),
             ),
+            subtitleLanguages = listOf("en", "fr"),
         )
         try {
             val transfer = scheduler.store.begin(item)
@@ -128,6 +129,7 @@ class DownloadSubtitlesTest {
                 sourceSubtitles = listOf("valid", "invalid", "missing").map {
                     StreamSubtitle(server.url("/$it.srt").toString(), "en", it)
                 },
+                subtitleLanguages = listOf("en"),
             )
             val transfer = scheduler.store.begin(item)
             assertFalse(scheduler.execute(transfer) { })
@@ -143,7 +145,10 @@ class DownloadSubtitlesTest {
         val video = File(oldDirectory, "movie.mkv")
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody(srt))
-            val item = downloadItem().copy(sourceSubtitles = listOf(StreamSubtitle(server.url("/sub").toString(), "en")))
+            val item = downloadItem().copy(
+                sourceSubtitles = listOf(StreamSubtitle(server.url("/sub").toString(), "en")),
+                subtitleLanguages = listOf("en"),
+            )
             DownloadSubtitles.prepare(item, video.toURI().toString())
         }
         val newDirectory = File(temporary.root, "new")
@@ -172,7 +177,10 @@ class DownloadSubtitlesTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody(srt))
             DownloadSubtitles.prepare(
-                downloadItem().copy(sourceSubtitles = listOf(StreamSubtitle(server.url("/en.srt").toString(), "en", "English"))),
+                downloadItem().copy(
+                    sourceSubtitles = listOf(StreamSubtitle(server.url("/en.srt").toString(), "en", "English")),
+                    subtitleLanguages = listOf("en"),
+                ),
                 uri,
             )
         }

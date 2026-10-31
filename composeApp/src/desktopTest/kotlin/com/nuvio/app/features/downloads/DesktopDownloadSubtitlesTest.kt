@@ -1,6 +1,8 @@
 package com.nuvio.app.features.downloads
 
 import com.nuvio.app.core.storage.DesktopStorage
+import com.nuvio.app.features.player.SubtitleAddonRequest
+import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamSubtitle
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -19,15 +21,30 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.Collections
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DesktopDownloadSubtitlesTest {
+    @Volatile private var online = false
+
+    // The subtitle paths asked for, besides the video.
+    private val requests = Collections.synchronizedList(mutableListOf<String>())
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/video") { it.respond("video bytes") }
-        createContext("/en.srt") { it.respond(SRT) }
-        createContext("/fr.srt") { it.respond(SRT) }
-        createContext("/de.forced.srt") { it.respond(SRT) }
+        createContext("/german.mkv") { it.respond(GERMAN_MATROSKA) }
+        // Down until [online], then answers like an addon without subtitles for the title.
+        createContext("/addon") { exchange ->
+            if (online) exchange.respond("""{"subtitles":[]}""") else exchange.respond(503, "")
+        }
+        createContext("/flaky.srt") { exchange -> if (online) exchange.respond(SRT) else exchange.respond(503, "") }
+        listOf("/en.srt", "/en-2.srt", "/en-3.srt", "/fr.srt", "/de.forced.srt", "/de.srt").forEach { path ->
+            createContext(path) {
+                requests += path
+                it.respond(SRT)
+            }
+        }
         start()
     }
 
@@ -39,13 +56,17 @@ class DesktopDownloadSubtitlesTest {
 
     @After
     fun tearDown() {
+        DownloadsRepository.clearLocalState()
         server.stop(0)
         if (storageIsIsolated()) DesktopStorage.wipe()
     }
 
     @Test
     fun downloadSavesSubtitlesNextToTheVideoAndRemovingItDeletesThem(): Unit = runBlocking {
-        val item = item().copy(sourceSubtitles = listOf(StreamSubtitle(url("/en.srt"), "en", "English")))
+        val item = item().copy(
+            sourceSubtitles = listOf(StreamSubtitle(url("/en.srt"), "en", "English")),
+            subtitleLanguages = listOf("en"),
+        )
         val completed = CompletableDeferred<String>()
         DownloadsPlatformDownloader.start(
             request = DownloadPlatformRequest(item),
@@ -70,33 +91,101 @@ class DesktopDownloadSubtitlesTest {
     }
 
     @Test
-    fun onlyTheChosenSubtitleLanguagesAreSavedAndForcedOnesAlways() {
+    fun theUsersLanguagesAreSavedFirstAndTheAudioLanguagesOnceKnown(): Unit = runBlocking {
         val subtitles = listOf(
+            StreamSubtitle(url("/missing.srt"), "eng", "Missing"),
             StreamSubtitle(url("/en.srt"), "eng", "English"),
+            StreamSubtitle(url("/en-2.srt"), "eng", "English 2"),
+            StreamSubtitle(url("/en-3.srt"), "eng", "English 3"),
             StreamSubtitle(url("/fr.srt"), "fre", "French"),
             StreamSubtitle(url("/de.forced.srt"), "ger", "German"),
+            StreamSubtitle(url("/de.srt"), "ger", "German"),
         )
-        val directory = Files.createTempDirectory("nuvio-download-languages").toFile()
+        val item = item().copy(sourceSubtitles = subtitles, subtitleLanguages = listOf("en"))
+        val video = Files.createTempDirectory("nuvio-download-languages").resolve("movie.mkv").toUri().toString()
 
-        fun savedLanguages(subtitleLanguages: List<String>?): DownloadLanguages = runBlocking {
-            val video = File(directory, "movie-${subtitleLanguages?.joinToString("-") ?: "all"}.mkv").toURI().toString()
-            DownloadSubtitles.prepare(item().copy(sourceSubtitles = subtitles, subtitleLanguages = subtitleLanguages), video)
-            DownloadSubtitles.savedLanguages(video)
+        DownloadSubtitles.prepare(item, video)
+        // The best two English ones that load; no forced one, as none is English.
+        assertEquals(listOf("English", "English 2"), DownloadSubtitles.localSubtitles(video).map { it.name })
+        assertEquals(DownloadLanguages(subtitles = listOf("en")), DownloadSubtitles.savedLanguages(video))
+
+        requests.clear()
+        DownloadSubtitles.prepare(item, video, listOf("en", "de"))
+        assertEquals(
+            DownloadLanguages(subtitles = listOf("en", "de"), forcedSubtitles = listOf("de")),
+            DownloadSubtitles.savedLanguages(video),
+        )
+        // English was saved before; the forced file's name marks it for the player too.
+        assertEquals(listOf("/de.forced.srt", "/de.srt"), requests.sorted())
+        val directory = File(URI(video).path + ".subtitles")
+        assertEquals("3.forced.srt", directory.list().orEmpty().single { "forced" in it })
+
+        requests.clear()
+        DownloadSubtitles.prepare(item, video, listOf("de", "en"))
+        assertTrue(requests.isEmpty())
+        directory.parentFile.deleteRecursively()
+    }
+
+    @Test
+    fun aLanguageIsTriedAgainUntilItsAddonAndSubtitlesAnswered(): Unit = runBlocking {
+        val item = item().copy(
+            subtitleRequests = listOf(SubtitleAddonRequest(url("/addon"), "addon", "Addon")),
+            sourceSubtitles = listOf(StreamSubtitle(url("/flaky.srt"), "en", "English")),
+            subtitleLanguages = listOf("en", "fr"),
+        )
+        val video = Files.createTempDirectory("nuvio-download-retry").resolve("movie.mkv").toUri().toString()
+
+        DownloadSubtitles.prepare(item, video)
+        assertTrue(DownloadSubtitles.hasPending(video))
+        assertTrue(DownloadSubtitles.localSubtitles(video).isEmpty())
+
+        online = true
+        // The next call, whichever languages it asks for, fetches the pending ones.
+        DownloadSubtitles.prepare(item, video, emptyList())
+        // French has no subtitle at all, yet the addon answered: nothing is left to try.
+        assertFalse(DownloadSubtitles.hasPending(video))
+        assertEquals(listOf("English"), DownloadSubtitles.localSubtitles(video).map { it.name })
+        File(URI(video)).parentFile.deleteRecursively()
+    }
+
+    @Test
+    fun aFinishedDownloadSavesTheSubtitlesOfItsAudioLanguages(): Unit = runBlocking {
+        DownloadsRepository.enqueueFromStream(
+            contentType = "movie",
+            videoId = "tt1",
+            parentMetaId = "tt1",
+            parentMetaType = "movie",
+            title = "Movie",
+            logo = null,
+            poster = null,
+            background = null,
+            seasonNumber = null,
+            episodeNumber = null,
+            episodeTitle = null,
+            episodeThumbnail = null,
+            stream = StreamItem(
+                name = "Movie 1080p",
+                url = url("/german.mkv"),
+                addonName = "Test",
+                addonId = "test",
+                externalSubtitles = listOf(
+                    StreamSubtitle(url("/en.srt"), "eng", "English"),
+                    StreamSubtitle(url("/de.srt"), "ger", "German"),
+                ),
+            ),
+        )
+
+        // No subtitle language is set, so only the file's German audio asks for subtitles.
+        val described = withTimeout(10_000) {
+            var item = DownloadsRepository.uiState.value.items.single()
+            while (item.languages == null) {
+                delay(20)
+                item = DownloadsRepository.uiState.value.items.single()
+            }
+            item
         }
-
-        assertEquals(
-            DownloadLanguages(subtitles = listOf("fr"), forcedSubtitles = listOf("de")),
-            savedLanguages(listOf("fr")),
-        )
-        assertEquals(
-            DownloadLanguages(subtitles = listOf("en", "fr"), forcedSubtitles = listOf("de")),
-            savedLanguages(null),
-        )
-        assertEquals(DownloadLanguages(forcedSubtitles = listOf("de")), savedLanguages(emptyList()))
-        // The forced file's name marks it for the player too.
-        val forcedFile = File(directory, "movie-fr.mkv.subtitles").list().orEmpty().single { "forced" in it }
-        assertEquals("1.forced.srt", forcedFile)
-        directory.deleteRecursively()
+        assertEquals(DownloadLanguages(audio = listOf("de"), subtitles = listOf("de")), described.languages)
+        assertEquals(listOf("German"), DownloadSubtitles.localSubtitles(described.localFileUri!!).map { it.name })
     }
 
     private fun item() = DownloadItem(
@@ -119,6 +208,10 @@ class DesktopDownloadSubtitlesTest {
 
     companion object {
         private const val SRT = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+
+        // The start of a Matroska file: EBML header, segment, tracks with one German audio track.
+        private val GERMAN_MATROSKA = ("1A45DFA380" + "1853806791" + "1654AE6B8C" + "AE8A" + "838102" + "22B59C83676572")
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         private val temporaryRoot: Path =
             Paths.get(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize()
 
@@ -134,8 +227,11 @@ class DesktopDownloadSubtitlesTest {
     }
 }
 
-private fun HttpExchange.respond(body: String) {
-    val bytes = body.toByteArray()
-    sendResponseHeaders(200, bytes.size.toLong())
+private fun HttpExchange.respond(body: String) = respond(200, body)
+
+private fun HttpExchange.respond(status: Int, body: String) = respond(body.toByteArray(), status)
+
+private fun HttpExchange.respond(bytes: ByteArray, status: Int = 200) {
+    sendResponseHeaders(status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
     responseBody.use { it.write(bytes) }
 }

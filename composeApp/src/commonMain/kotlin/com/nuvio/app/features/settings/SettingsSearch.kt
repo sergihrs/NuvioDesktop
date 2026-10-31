@@ -92,10 +92,9 @@ internal fun settingsSearchEntries(
     switchProfileAvailable: Boolean,
     checkForUpdatesAvailable: Boolean,
 ): List<SettingsSearchEntry> {
-    val accountCategory = stringResource(SettingsCategory.Account.labelRes)
-    val generalCategory = stringResource(SettingsCategory.General.labelRes)
-    val aboutCategory = stringResource(SettingsCategory.About.labelRes)
-    val advancedCategory = stringResource(SettingsCategory.Advanced.labelRes)
+    val accountCategory = stringResource(Res.string.settings_account)
+    val generalCategory = stringResource(Res.string.compose_settings_category_general)
+    val aboutCategory = stringResource(Res.string.compose_settings_category_about)
 
     val accountPage = stringResource(Res.string.compose_settings_page_account)
     val trackingPage = stringResource(Res.string.compose_settings_page_tracking)
@@ -224,7 +223,7 @@ internal fun settingsSearchEntries(
         key = "advanced",
         title = advancedPage,
         description = stringResource(Res.string.compose_settings_root_advanced_description),
-        category = advancedCategory,
+        category = advancedPage,
         icon = Icons.Rounded.Tune,
     )
     addPage(
@@ -407,7 +406,7 @@ internal fun settingsSearchEntries(
         description = stringResource(Res.string.settings_advanced_remember_last_profile_description),
         pageLabel = advancedPage,
         section = stringResource(Res.string.settings_advanced_section_startup),
-        category = advancedCategory,
+        category = advancedPage,
         icon = Icons.Rounded.Tune,
     )
     if (DesktopRendererSettings.isSupported) {
@@ -418,7 +417,7 @@ internal fun settingsSearchEntries(
             description = stringResource(Res.string.settings_advanced_opengl_renderer_description),
             pageLabel = advancedPage,
             section = stringResource(Res.string.settings_advanced_section_windows_graphics),
-            category = advancedCategory,
+            category = advancedPage,
             icon = Icons.Rounded.Tune,
         )
     }
@@ -436,7 +435,7 @@ internal fun settingsSearchEntries(
             ),
             pageLabel = advancedPage,
             section = stringResource(Res.string.settings_advanced_section_diagnostics),
-            category = advancedCategory,
+            category = advancedPage,
             icon = Icons.Rounded.Tune,
         )
     }
@@ -447,7 +446,7 @@ internal fun settingsSearchEntries(
         description = stringResource(Res.string.settings_advanced_clear_cw_cache_subtitle),
         pageLabel = advancedPage,
         section = stringResource(Res.string.settings_advanced_section_cache),
-        category = advancedCategory,
+        category = advancedPage,
         icon = Icons.Rounded.Tune,
     )
     addPage(

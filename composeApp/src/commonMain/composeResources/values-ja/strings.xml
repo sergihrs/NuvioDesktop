@@ -442,7 +442,6 @@
     <string name="compose_settings_root_account_description">アカウントと同期状況</string>
     <string name="compose_settings_root_account_section">アカウント</string>
     <string name="compose_settings_root_advanced_description">起動時とプロフィールの動作</string>
-    <string name="compose_settings_root_advanced_section">詳細設定</string>
     <string name="compose_settings_root_appearance_description">ホーム構成とポスタースタイル</string>
     <string name="compose_settings_root_check_updates_description">最新リリースをダウンロード</string>
     <string name="compose_settings_root_check_updates_title">アップデートを確認</string>

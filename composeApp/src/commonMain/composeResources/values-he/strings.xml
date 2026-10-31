@@ -263,7 +263,6 @@
     <string name="compose_settings_root_account_description">חשבון וסטטוס סנכרון</string>
     <string name="compose_settings_root_account_section">חשבון</string>
     <string name="compose_settings_root_advanced_description">התנהגות הפעלה ופרופיל.</string>
-    <string name="compose_settings_root_advanced_section">מתקדם</string>
     <string name="compose_settings_root_appearance_description">בית, Streams, אוספים ועמודי פרטים</string>
     <string name="compose_settings_root_check_updates_description">הורד את הגרסה האחרונה</string>
     <string name="compose_settings_root_check_updates_title">בדיקת עדכונים</string>

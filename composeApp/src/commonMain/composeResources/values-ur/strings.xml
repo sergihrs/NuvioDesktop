@@ -526,7 +526,6 @@
     <string name="compose_settings_root_account_description">اکاؤنٹ اور Sync کی حالت</string>
     <string name="compose_settings_root_account_section">اکاؤنٹ</string>
     <string name="compose_settings_root_advanced_description">ایپ کے آغاز اور پروفائل کا طرزِ عمل۔</string>
-    <string name="compose_settings_root_advanced_section">اعلیٰ ترتیبات</string>
     <string name="compose_settings_root_appearance_description">ہوم، اسٹریمز، کلیکشنز اور تفصیلات کے صفحات</string>
     <string name="compose_settings_root_check_updates_description">تازہ ترین ریلیز ڈاؤن لوڈ کریں</string>
     <string name="compose_settings_root_check_updates_title">اپ ڈیٹس تلاش کریں</string>

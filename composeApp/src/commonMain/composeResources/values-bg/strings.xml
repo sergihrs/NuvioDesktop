@@ -526,7 +526,6 @@
     <string name="compose_settings_root_account_description">Статус на профил и синхронизация</string>
     <string name="compose_settings_root_account_section">ПРОФИЛ</string>
     <string name="compose_settings_root_advanced_description">Поведение при стартиране и профил.</string>
-    <string name="compose_settings_root_advanced_section">РАЗШИРЕНИ</string>
     <string name="compose_settings_root_appearance_description">Настройки за начален екран и стилове на плакати</string>
     <string name="compose_settings_root_check_updates_description">Изтегли последна версия</string>
     <string name="compose_settings_root_check_updates_title">Провери за актуализации</string>

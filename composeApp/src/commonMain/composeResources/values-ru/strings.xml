@@ -522,7 +522,6 @@
     <string name="compose_settings_root_account_description">Статус учетной записи и синхронизации</string>
     <string name="compose_settings_root_account_section">АККАУНТ</string>
     <string name="compose_settings_root_advanced_description">Запуск и поведение профиля.</string>
-    <string name="compose_settings_root_advanced_section">ДОПОЛНИТЕЛЬНО</string>
     <string name="compose_settings_root_appearance_description">Главная, потоки, коллекции и страницы описания</string>
     <string name="compose_settings_root_check_updates_description">Скачать последнюю версию</string>
     <string name="compose_settings_root_check_updates_title">Проверьте наличие обновлений</string>

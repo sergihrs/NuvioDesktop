@@ -8,20 +8,6 @@ import kotlin.test.assertNull
 
 class DownloadSubtitleLanguagesTest {
     @Test
-    fun addonLanguageCodesAreOfferedOncePerLanguage() {
-        val subtitles = listOf("eng", "en", "fre", "", "pt-BR").map { savable(it) }
-
-        assertEquals(listOf("en", "fr", "pt-br"), downloadSubtitleLanguageOptions(subtitles))
-    }
-
-    @Test
-    fun languagesWithOnlyForcedSubtitlesAreNotOffered() {
-        val subtitles = listOf(savable("ger", isForced = true), savable("eng", isForced = true), savable("eng"))
-
-        assertEquals(listOf("en"), downloadSubtitleLanguageOptions(subtitles))
-    }
-
-    @Test
     fun savedSubtitlesComeFirstAndNoLanguageRepeats() {
         val saved = DownloadLanguages(subtitles = listOf("en", "de"), forcedSubtitles = listOf("de"))
         val file = DownloadLanguages(
@@ -53,27 +39,44 @@ class DownloadSubtitleLanguagesTest {
     }
 
     @Test
-    fun preferredLanguagesAvailableForTheTitleStartTicked() {
+    fun eachLanguageSavesItsBestTwoFullSubtitlesAndOneForced() {
+        val english = listOf("en-1", "en-2", "en-3").map { savable("eng", it) }
+        val englishForced = listOf("en-forced-1", "en-forced-2").map { savable("eng", it, isForced = true) }
+        val french = savable("fre", "fr")
+        val german = savable("ger", "de")
+        val available = english + englishForced + listOf(french, german, savable("ger", "de-forced", isForced = true))
+
         assertEquals(
-            setOf("en", "ja"),
-            defaultDownloadSubtitleLanguages(
-                options = listOf("en", "fr", "ja", "pt-br"),
-                preferredLanguages = listOf("en", "de", "ja"),
+            listOf(
+                SubtitleChoice("en", 2, english),
+                SubtitleChoice("en", 1, englishForced),
+                SubtitleChoice("fr", 2, listOf(french)),
             ),
+            subtitlesToSave(available, languages = listOf("en", "fr"), saved = emptyList()),
         )
     }
 
     @Test
-    fun downloadsSavedBeforeTheLanguageChoiceKeepEveryLanguage() {
-        val item = Json.decodeFromString<DownloadItem>(
-            """{"id":"1","contentType":"movie","parentMetaId":"tt1","parentMetaType":"movie","videoId":"tt1",""" +
-                """"title":"Movie","streamTitle":"Movie","providerName":"Test","sourceUrl":"https://video",""" +
-                """"fileName":"movie.mkv","status":"Completed","createdAtEpochMs":0,"updatedAtEpochMs":0}""",
-        )
+    fun subtitlesSavedBeforeCountTowardTheirLanguage() {
+        val english = listOf("en-1", "en-2", "en-3").map { savable("en", it) }
 
-        assertNull(item.subtitleLanguages)
+        assertEquals(
+            listOf(SubtitleChoice("en", 1, english.drop(1))),
+            subtitlesToSave(english, languages = listOf("en"), saved = english.take(1)),
+        )
+        assertEquals(emptyList<SubtitleChoice>(), subtitlesToSave(english, languages = listOf("en"), saved = english.take(2)))
     }
 
-    private fun savable(language: String, isForced: Boolean = false) =
-        SavableSubtitle(StreamSubtitle(url = "https://subs/$language/$isForced", language = language), isForced)
+    @Test
+    fun aSubtitleOfTwoMatchingLanguagesIsSavedForTheFirst() {
+        val taiwanese = savable("zh-tw", "zh-tw")
+
+        assertEquals(
+            listOf(SubtitleChoice("zh", 2, listOf(taiwanese))),
+            subtitlesToSave(listOf(taiwanese), languages = listOf("zh", "zh-tw"), saved = emptyList()),
+        )
+    }
+
+    private fun savable(language: String, name: String, isForced: Boolean = false) =
+        SavableSubtitle(StreamSubtitle(url = "https://subs/$name.srt", language = language), isForced)
 }

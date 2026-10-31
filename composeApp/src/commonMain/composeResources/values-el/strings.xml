@@ -1722,7 +1722,6 @@
     <string name="compose_settings_page_streams">Ροές</string>
     <string name="settings_appearance_section_streams">ΡΟΕΣ</string>
     <string name="compose_settings_root_advanced_description">Συμπεριφορά εκκίνησης και προφίλ.</string>
-    <string name="compose_settings_root_advanced_section">ΓΙΑ ΠΡΟΧΩΡΗΜΕΝΟΥΣ</string>
     <string name="compose_settings_root_streams_description">Εμφάνιση αποτελεσμάτων ροής και κανόνων URL σημάτων.</string>
     <string name="debrid_missing_api_key">Συνδέστε έναν λογαριασμό στις Ρυθμίσεις.</string>
     <string name="debrid_not_cached">Δεν είναι αποθηκευμένο στην προσωρινή μνήμη του Torbox.</string>

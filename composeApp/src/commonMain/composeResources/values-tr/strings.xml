@@ -447,7 +447,6 @@
     <string name="compose_settings_root_account_description">Hesabını yönet, çıkış yap veya hesabı sil.</string>
     <string name="compose_settings_root_account_section">HESAP</string>
     <string name="compose_settings_root_advanced_description">Başlangıç ve profil davranışı.</string>
-    <string name="compose_settings_root_advanced_section">GELİŞMİŞ</string>
     <string name="compose_settings_root_appearance_description">Ana sayfa görünümünü ve görsel tercihleri ayarla.</string>
     <string name="compose_settings_root_check_updates_description">Uygulamanın yeni sürümü var mı kontrol et.</string>
     <string name="compose_settings_root_check_updates_title">Güncellemeleri kontrol et</string>

@@ -460,7 +460,6 @@
     <string name="compose_settings_root_account_description">الحساب وحالة المزامنة</string>
     <string name="compose_settings_root_account_section">الحساب</string>
     <string name="compose_settings_root_advanced_description">إعدادات بدء التشغيل وسلوك الملفات الشخصية.</string>
-    <string name="compose_settings_root_advanced_section">متقدم</string>
     <string name="compose_settings_root_appearance_description">الرئيسية ومصادر البث والمجموعات وصفحات التفاصيل</string>
     <string name="compose_settings_root_check_updates_description">تحميل أحدث إصدار</string>
     <string name="compose_settings_root_check_updates_title">التحقق من التحديثات</string>
