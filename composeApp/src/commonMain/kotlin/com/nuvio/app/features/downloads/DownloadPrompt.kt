@@ -14,11 +14,16 @@ import com.nuvio.app.core.ui.NuvioFloatingPrompt
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_close
 import nuvio.composeapp.generated.resources.compose_settings_root_downloads_title
+import nuvio.composeapp.generated.resources.downloads_batch_progress
+import nuvio.composeapp.generated.resources.downloads_episodes
+import nuvio.composeapp.generated.resources.episodes_season
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Follows the download the repository prompts for (one just started, finished or failed) with its
- * live progress; tapping it opens the Downloads tab and dismissing it leaves the download running.
+ * Follows the download the repository prompts for (one just started, finished or failed), or the batch of
+ * episodes it belongs to, with its live progress; tapping it opens the Downloads tab and dismissing it leaves
+ * the downloads running.
  */
 @Composable
 fun DownloadPrompt(
@@ -27,21 +32,41 @@ fun DownloadPrompt(
     modifier: Modifier = Modifier,
 ) {
     val uiState by DownloadsRepository.uiState.collectAsStateWithLifecycle()
-    val promptedDownloadId by DownloadsRepository.promptedDownloadId.collectAsStateWithLifecycle()
-    // Keeps showing the last download while the prompt slides out after a dismissal.
-    var shownDownloadId by remember { mutableStateOf(promptedDownloadId) }
-    LaunchedEffect(promptedDownloadId) {
-        promptedDownloadId?.let { shownDownloadId = it }
+    val promptedDownloadIds by DownloadsRepository.promptedDownloadIds.collectAsStateWithLifecycle()
+    // Keeps showing the last downloads while the prompt slides out after a dismissal.
+    var shownDownloadIds by remember { mutableStateOf(promptedDownloadIds) }
+    LaunchedEffect(promptedDownloadIds) {
+        if (promptedDownloadIds.isNotEmpty()) shownDownloadIds = promptedDownloadIds
     }
-    val shownItem = uiState.items.firstOrNull { it.id == (promptedDownloadId ?: shownDownloadId) }
+    val shownIds = promptedDownloadIds.ifEmpty { shownDownloadIds }
+    val shownItems = uiState.items.filter { it.id in shownIds }
+    val firstItem = shownItems.firstOrNull()
 
     NuvioFloatingPrompt(
-        visible = enabled && promptedDownloadId != null && shownItem != null,
-        imageUrl = shownItem?.poster ?: shownItem?.rowImageUrl,
-        label = shownItem?.let { downloadStatusText(it) }.orEmpty(),
-        title = shownItem?.title.orEmpty(),
-        subtitle = shownItem?.let { downloadDisplaySubtitle(item = it, displayTitle = it.title) }.orEmpty(),
-        progressFraction = shownItem?.progressFraction ?: 0f,
+        visible = enabled && promptedDownloadIds.isNotEmpty() && firstItem != null,
+        imageUrl = firstItem?.poster ?: firstItem?.rowImageUrl,
+        label = when {
+            shownItems.size > 1 -> stringResource(
+                Res.string.downloads_batch_progress,
+                shownItems.count { it.status == DownloadStatus.Completed },
+                shownItems.size,
+            )
+            firstItem != null -> downloadStatusText(firstItem)
+            else -> ""
+        },
+        title = firstItem?.title.orEmpty(),
+        subtitle = when {
+            shownItems.size > 1 -> downloadBatchSubtitle(shownItems)
+            firstItem != null -> downloadDisplaySubtitle(item = firstItem, displayTitle = firstItem.title)
+            else -> ""
+        },
+        progressFraction = if (shownItems.isEmpty()) {
+            0f
+        } else {
+            shownItems.sumOf { item ->
+                if (item.status == DownloadStatus.Completed) 1.0 else item.progressFraction.toDouble()
+            }.toFloat() / shownItems.size
+        },
         actionLabel = stringResource(Res.string.compose_settings_root_downloads_title),
         actionIcon = Icons.Rounded.Download,
         plainActionIcon = true,
@@ -53,4 +78,12 @@ fun DownloadPrompt(
         onDismiss = DownloadsRepository::dismissPrompt,
         modifier = modifier,
     )
+}
+
+/** "Season 2 • 10 episodes" for a batch of one season's episodes, else just the episode count. */
+@Composable
+private fun downloadBatchSubtitle(items: List<DownloadItem>): String {
+    val episodes = pluralStringResource(Res.plurals.downloads_episodes, items.size, items.size)
+    val season = items.mapTo(mutableSetOf()) { it.seasonNumber }.singleOrNull() ?: return episodes
+    return "${stringResource(Res.string.episodes_season, season)} • $episodes"
 }

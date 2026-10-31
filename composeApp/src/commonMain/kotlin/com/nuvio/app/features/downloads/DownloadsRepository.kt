@@ -37,10 +37,16 @@ object DownloadsRepository {
     private val _uiState = MutableStateFlow(DownloadsUiState())
     val uiState: StateFlow<DownloadsUiState> = _uiState.asStateFlow()
 
-    private val _promptedDownloadId = MutableStateFlow<String?>(null)
+    private val _promptedDownloadIds = MutableStateFlow<List<String>>(emptyList())
 
-    /** The download the in-app prompt follows: set when one starts, finishes or fails. */
-    val promptedDownloadId: StateFlow<String?> = _promptedDownloadId.asStateFlow()
+    /**
+     * The downloads the in-app prompt follows, empty when it is hidden: one download, or every download of a batch
+     * such as a season. Set when one starts, finishes or fails; a batch comes back once it has finished.
+     */
+    val promptedDownloadIds: StateFlow<List<String>> = _promptedDownloadIds.asStateFlow()
+
+    // The downloads started together with each download of a batch, in their order; only kept while the app runs.
+    private val batchOf = mutableMapOf<String, List<String>>()
 
     private val activeHandles = mutableMapOf<String, DownloadsTaskHandle>()
     private var hasLoaded = false
@@ -63,14 +69,15 @@ object DownloadsRepository {
     }
 
     fun dismissPrompt() {
-        _promptedDownloadId.value = null
+        _promptedDownloadIds.value = emptyList()
     }
 
     fun clearLocalState() {
         activeHandles.values.forEach(DownloadsTaskHandle::cancel)
         activeHandles.clear()
         hasLoaded = false
-        _promptedDownloadId.value = null
+        _promptedDownloadIds.value = emptyList()
+        batchOf.clear()
         _uiState.value = DownloadsUiState()
         notifyLiveStatusPlatform()
     }
@@ -145,10 +152,52 @@ object DownloadsRepository {
 
     /** Starts [request]'s download, resolving a debrid stream to its file first; a problem shows as a toast. */
     fun download(request: DownloadRequest) {
-        startScope.launch { resolveAndEnqueue(request)?.let(NuvioToastController::show) }
+        startScope.launch { resolveAndEnqueue(request, batch = null).message?.let(NuvioToastController::show) }
     }
 
-    fun enqueueFromStream(request: DownloadRequest): DownloadEnqueueResult {
+    /**
+     * Starts the downloads of several episodes one after the other as one batch the prompt follows, leaving out
+     * the episodes downloaded or downloading by now. One toast tells how many could not start.
+     */
+    fun downloadBatch(requests: List<DownloadRequest>) {
+        ensureLoaded()
+        val pending = requests.filterNot { request ->
+            hasDownload(request.target.parentMetaId, request.target.seasonNumber, request.target.episodeNumber)
+        }
+        if (pending.size <= 1) {
+            pending.forEach(::download)
+            return
+        }
+        startScope.launch {
+            val batch = mutableListOf<String>()
+            val problems = pending.mapNotNull { request ->
+                resolveAndEnqueue(request, batch).takeUnless { it.started }?.message
+            }
+            if (problems.isNotEmpty()) {
+                NuvioToastController.show(
+                    getString(Res.string.downloads_batch_not_started, problems.size, pending.size, problems.first()),
+                )
+            }
+        }
+    }
+
+    /** Whether the episode, or the movie when both numbers are null, is downloaded or downloading. */
+    fun hasDownload(parentMetaId: String, seasonNumber: Int?, episodeNumber: Int?): Boolean {
+        ensureLoaded()
+        val key = buildLogicalKey(parentMetaId, seasonNumber, episodeNumber)
+        return _uiState.value.items.any { it.logicalContentKey == key && it.status != DownloadStatus.Failed }
+    }
+
+    /** Whether [stream] can be downloaded here: a supported direct file, a torrent for P2P, or a debrid stream. */
+    fun canDownload(stream: StreamItem): Boolean =
+        stream.downloadTorrentSource() != null ||
+            DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream) ||
+            stream.playableDirectUrl?.isSupportedDownloadUrl() == true
+
+    fun enqueueFromStream(request: DownloadRequest): DownloadEnqueueResult = enqueue(request, batch = null)
+
+    /** Enqueues [request]; with a [batch], the new download joins it and the prompt follows the whole batch. */
+    private fun enqueue(request: DownloadRequest, batch: MutableList<String>?): DownloadEnqueueResult {
         ensureLoaded()
         val target = request.target
         val stream = request.stream
@@ -236,7 +285,14 @@ object DownloadsRepository {
         publish(currentItems)
         persist()
         startDownload(item)
-        _promptedDownloadId.value = item.id
+        if (batch == null) {
+            _promptedDownloadIds.value = listOf(item.id)
+        } else {
+            batch += item.id
+            val ids = batch.toList()
+            ids.forEach { batchOf[it] = ids }
+            _promptedDownloadIds.value = ids
+        }
 
         return if (replacedExisting) {
             DownloadEnqueueResult.Replaced
@@ -311,7 +367,8 @@ object DownloadsRepository {
     }
 
     private fun loadFromDisk() {
-        _promptedDownloadId.value = null
+        _promptedDownloadIds.value = emptyList()
+        batchOf.clear()
         hasLoaded = true
         val payload = DownloadsStorage.loadPayload().orEmpty().trim()
         if (payload.isEmpty()) {
@@ -342,15 +399,21 @@ object DownloadsRepository {
         normalized.forEach(::describe)
     }
 
-    /** Resolves a debrid stream to the file of the request's episode, then enqueues it; returns what to tell the user. */
-    private suspend fun resolveAndEnqueue(request: DownloadRequest): String? {
+    /** Resolves a debrid stream to the file of the request's episode, then enqueues it, into [batch] if given. */
+    private suspend fun resolveAndEnqueue(request: DownloadRequest, batch: MutableList<String>?): EnqueueOutcome {
         val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(
             stream = request.stream,
             season = request.target.seasonNumber,
             episode = request.target.episodeNumber,
         )
-        if (resolved !is DirectDebridPlayableResult.Success) return resolved.toastMessage()
-        return enqueueFromStream(request.copy(stream = resolved.stream)).toastMessage()
+        if (resolved !is DirectDebridPlayableResult.Success) {
+            return EnqueueOutcome(started = false, message = resolved.toastMessage())
+        }
+        val result = enqueue(request.copy(stream = resolved.stream), batch)
+        return EnqueueOutcome(
+            started = result == DownloadEnqueueResult.Started || result == DownloadEnqueueResult.Replaced,
+            message = result.toastMessage(),
+        )
     }
 
     private fun startDownload(item: DownloadItem, attempt: Int = 1) {
@@ -515,7 +578,13 @@ object DownloadsRepository {
         items.firstOrNull { item ->
             previousStatuses[item.id] == DownloadStatus.Downloading &&
                 (item.status == DownloadStatus.Completed || item.status == DownloadStatus.Failed)
-        }?.let { _promptedDownloadId.value = it.id }
+        }?.let { ended ->
+            val batch = batchOf[ended.id]
+            // A batch comes back when one of it fails, or once none of it is downloading any more.
+            val batchGoesOn = batch != null && ended.status == DownloadStatus.Completed &&
+                items.any { it.id in batch && it.status == DownloadStatus.Downloading }
+            if (!batchGoesOn) _promptedDownloadIds.value = batch ?: listOf(ended.id)
+        }
         _uiState.value = DownloadsUiState(
             items = items,
         )
@@ -569,6 +638,9 @@ object DownloadsRepository {
                 destinationFileName = fileName,
             ) != null
 }
+
+/** Whether a download started and what to tell the user about it, if anything. */
+private data class EnqueueOutcome(val started: Boolean, val message: String?)
 
 /** One run of a download; its platform handle is set once the run has started. */
 private class DownloadTask : DownloadsTaskHandle {

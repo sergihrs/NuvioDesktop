@@ -2,15 +2,21 @@ package com.nuvio.app.features.streams
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.AddonManifest
+import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.ManagedAddon
 import com.nuvio.app.features.addons.buildAddonResourceUrl
+import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.fetchAddonResponseText
 import com.nuvio.app.features.debrid.DebridSettings
+import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.debrid.DebridStreamPresentation
 import com.nuvio.app.features.plugins.PluginRepositoryItem
 import com.nuvio.app.features.plugins.PluginRuntimeResult
 import com.nuvio.app.features.plugins.PluginScraper
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.streams_plugin_repository_fallback
@@ -70,6 +76,22 @@ internal suspend fun InstalledStreamAddonTarget.fetchStreamGroup(
             AddonStreamGroup(addonName, addonId, emptyList(), isLoading = false, error = error.message)
         },
     )
+}
+
+/**
+ * One video's streams from every enabled addon at once, as the streams list shows them and in the user's addon
+ * order; plugins and servers are not asked.
+ */
+internal suspend fun fetchInstalledAddonStreams(type: String, videoId: String): List<AddonStreamGroup> {
+    val targets = AddonRepository.uiState.value.addons.enabledAddons().streamAddonTargets(type, videoId)
+    val rules = StreamBadgeSettingsRepository.snapshot()
+    val debridSettings = DebridSettingsRepository.snapshot()
+    val groups = coroutineScope {
+        targets.map { target ->
+            async { target.fetchStreamGroup(type, videoId).presented(rules, debridSettings) }
+        }.awaitAll()
+    }
+    return StreamAutoPlaySelector.orderAddonStreams(groups, installedOrder = targets.map { it.addonName })
 }
 
 /** The group as the streams list shows it: with the user's badges and debrid stream formatting. */

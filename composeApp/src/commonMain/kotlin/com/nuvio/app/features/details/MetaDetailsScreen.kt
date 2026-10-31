@@ -82,6 +82,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.NuvioAsyncImage as AsyncImage
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.build.AppFeaturePolicy
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.SeasonDownloadDialog
+import com.nuvio.app.features.downloads.SeasonDownloadPlanner
+import com.nuvio.app.features.downloads.downloadableEpisodes
 import com.nuvio.app.core.build.TrailerPlaybackMode
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
 import com.nuvio.app.core.network.NetworkCondition
@@ -277,6 +281,13 @@ fun MetaDetailsScreen(
     var selectedEpisodeZoomAnchor by remember(type, id) { mutableStateOf<PosterZoomAnchor?>(null) }
     val episodeOverlayHazeState = rememberHazeState()
     var selectedSeasonForActions by remember(type, id) { mutableStateOf<Int?>(null) }
+    // The season, and with an episode just that episode, the download dialog is open for.
+    var downloadDialogSeason by remember(type, id) { mutableStateOf<Int?>(null) }
+    var downloadDialogEpisode by remember(type, id) { mutableStateOf<MetaVideo?>(null) }
+    val downloadsUiState by remember {
+        if (AppFeaturePolicy.downloadsEnabled) DownloadsRepository.ensureLoaded()
+        DownloadsRepository.uiState
+    }.collectAsStateWithLifecycle()
     val commentsEnabled by remember {
         TraktCommentsSettings.ensureLoaded()
         TraktCommentsSettings.enabled
@@ -1750,6 +1761,14 @@ fun MetaDetailsScreen(
                                 onPlayManually = {
                                     onEpisodeManualPlayClick(selectedEpisode)
                                 },
+                                onDownload = if (AppFeaturePolicy.downloadsEnabled) {
+                                    {
+                                        downloadDialogSeason = selectedEpisode.season ?: 0
+                                        downloadDialogEpisode = selectedEpisode
+                                    }
+                                } else {
+                                    null
+                                },
                             )
                         }
 
@@ -1787,6 +1806,15 @@ fun MetaDetailsScreen(
                                     )
                                 }
                             }
+                            val downloadableEpisodeCount = remember(meta, selectedSeason, todayIsoDate, downloadsUiState) {
+                                if (AppFeaturePolicy.downloadsEnabled) {
+                                    SeasonDownloadPlanner(
+                                        meta.downloadableEpisodes(selectedSeason, todayIsoDate).map { it.episode },
+                                    ).targets.size
+                                } else {
+                                    0
+                                }
+                            }
                             SeasonWatchedActionSheet(
                                 seasonLabel = seasonLabel,
                                 isSeasonWatched = isSeasonWatched,
@@ -1805,6 +1833,28 @@ fun MetaDetailsScreen(
                                         episodes = previousSeasonEpisodes,
                                         areCurrentlyWatched = false,
                                     )
+                                },
+                                downloadableEpisodeCount = downloadableEpisodeCount,
+                                onDownloadSeason = if (AppFeaturePolicy.downloadsEnabled) {
+                                    {
+                                        downloadDialogSeason = selectedSeason
+                                        downloadDialogEpisode = null
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+
+                        downloadDialogSeason?.let { season ->
+                            SeasonDownloadDialog(
+                                meta = meta,
+                                season = season,
+                                episode = downloadDialogEpisode,
+                                todayIsoDate = todayIsoDate,
+                                onDismiss = {
+                                    downloadDialogSeason = null
+                                    downloadDialogEpisode = null
                                 },
                             )
                         }

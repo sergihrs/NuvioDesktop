@@ -77,6 +77,8 @@ internal fun StreamCard(
     isCurrent: Boolean = false,
     currentLabel: String? = null,
     outlined: Boolean = false,
+    // A pill after the name, such as how much of a season the stream covers; the current stream's label wins.
+    tag: String? = null,
 ) {
     val partyLabel = if (isCurrent) null else LocalStreamHighlight.current(stream)
     val cardShape = RoundedCornerShape(12.dp)
@@ -150,9 +152,10 @@ internal fun StreamCard(
                 stream = stream,
                 appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
             ) {
-                if (isCurrent && !currentLabel.isNullOrBlank()) {
+                val pillLabel = currentLabel?.takeIf { isCurrent && it.isNotBlank() } ?: tag
+                if (pillLabel != null) {
                     Spacer(modifier = Modifier.width(8.dp))
-                    CurrentStreamBadge(label = currentLabel)
+                    CurrentStreamBadge(label = pillLabel)
                 }
                 if (partyLabel != null) {
                     Spacer(modifier = Modifier.width(8.dp))
