@@ -43,7 +43,7 @@ class DesktopSidebarTest {
     private fun setContent(expanded: Boolean) {
         compose.setContent {
             NuvioTheme(darkTheme = true) {
-                DesktopSidebar(
+                DesktopHoverSidebar(
                     selectedTab = AppScreenTab.Home,
                     onTabSelected = {},
                     onProfileSelected = {},

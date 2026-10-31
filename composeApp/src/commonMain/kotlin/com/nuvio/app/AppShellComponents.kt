@@ -736,13 +736,14 @@ internal fun AppLaunchOverlay(
 }
 
 @Composable
-internal fun DesktopSidebar(
+internal fun DesktopHoverSidebar(
     selectedTab: AppScreenTab,
     onTabSelected: (AppScreenTab) -> Unit,
     onProfileSelected: (NuvioProfile) -> Unit,
     onAddProfileRequested: () -> Unit,
     sidebarExpanded: Boolean = false,
     sidebarWidth: Dp = DesktopSidebarCollapsedWidth,
+    hoverSource: MutableInteractionSource = remember { MutableInteractionSource() },
     profileStackVisible: Boolean = false,
     onProfileStackVisibleChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -764,6 +765,7 @@ internal fun DesktopSidebar(
         modifier = modifier
             .width(sidebarWidth)
             .fillMaxHeight()
+            .hoverable(hoverSource)
             .zIndex(NuvioTokens.Z.navigation),
         color = tokens.colors.background,
         contentColor = tokens.colors.textPrimary,
