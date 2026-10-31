@@ -1,6 +1,7 @@
 package com.nuvio.app.features.downloads
 
 import com.nuvio.app.core.storage.DesktopStorage
+import com.nuvio.app.features.player.SubtitleAddonRequest
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamSubtitle
 import com.sun.net.httpserver.HttpExchange
@@ -22,14 +23,22 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.Collections
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DesktopDownloadSubtitlesTest {
+    @Volatile private var online = false
+
     // The subtitle paths asked for, besides the video.
     private val requests = Collections.synchronizedList(mutableListOf<String>())
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/video") { it.respond("video bytes") }
         createContext("/german.mkv") { it.respond(GERMAN_MATROSKA) }
+        // Down until [online], then answers like an addon without subtitles for the title.
+        createContext("/addon") { exchange ->
+            if (online) exchange.respond("""{"subtitles":[]}""") else exchange.respond(503, "")
+        }
+        createContext("/flaky.srt") { exchange -> if (online) exchange.respond(SRT) else exchange.respond(503, "") }
         listOf("/en.srt", "/en-2.srt", "/en-3.srt", "/fr.srt", "/de.forced.srt", "/de.srt").forEach { path ->
             createContext(path) {
                 requests += path
@@ -118,6 +127,28 @@ class DesktopDownloadSubtitlesTest {
     }
 
     @Test
+    fun aLanguageIsTriedAgainUntilItsAddonAndSubtitlesAnswered(): Unit = runBlocking {
+        val item = item().copy(
+            subtitleRequests = listOf(SubtitleAddonRequest(url("/addon"), "addon", "Addon")),
+            sourceSubtitles = listOf(StreamSubtitle(url("/flaky.srt"), "en", "English")),
+            subtitleLanguages = listOf("en", "fr"),
+        )
+        val video = Files.createTempDirectory("nuvio-download-retry").resolve("movie.mkv").toUri().toString()
+
+        DownloadSubtitles.prepare(item, video)
+        assertTrue(DownloadSubtitles.hasPending(video))
+        assertTrue(DownloadSubtitles.localSubtitles(video).isEmpty())
+
+        online = true
+        // The next call, whichever languages it asks for, fetches the pending ones.
+        DownloadSubtitles.prepare(item, video, emptyList())
+        // French has no subtitle at all, yet the addon answered: nothing is left to try.
+        assertFalse(DownloadSubtitles.hasPending(video))
+        assertEquals(listOf("English"), DownloadSubtitles.localSubtitles(video).map { it.name })
+        File(URI(video)).parentFile.deleteRecursively()
+    }
+
+    @Test
     fun aFinishedDownloadSavesTheSubtitlesOfItsAudioLanguages(): Unit = runBlocking {
         DownloadsRepository.enqueueFromStream(
             contentType = "movie",
@@ -196,9 +227,11 @@ class DesktopDownloadSubtitlesTest {
     }
 }
 
-private fun HttpExchange.respond(body: String) = respond(body.toByteArray())
+private fun HttpExchange.respond(body: String) = respond(200, body)
 
-private fun HttpExchange.respond(bytes: ByteArray) {
-    sendResponseHeaders(200, bytes.size.toLong())
+private fun HttpExchange.respond(status: Int, body: String) = respond(body.toByteArray(), status)
+
+private fun HttpExchange.respond(bytes: ByteArray, status: Int = 200) {
+    sendResponseHeaders(status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
     responseBody.use { it.write(bytes) }
 }

@@ -48,9 +48,9 @@ class DownloadSubtitleLanguagesTest {
 
         assertEquals(
             listOf(
-                SubtitleChoice(2, english),
-                SubtitleChoice(1, englishForced),
-                SubtitleChoice(2, listOf(french)),
+                SubtitleChoice("en", 2, english),
+                SubtitleChoice("en", 1, englishForced),
+                SubtitleChoice("fr", 2, listOf(french)),
             ),
             subtitlesToSave(available, languages = listOf("en", "fr"), saved = emptyList()),
         )
@@ -61,7 +61,7 @@ class DownloadSubtitleLanguagesTest {
         val english = listOf("en-1", "en-2", "en-3").map { savable("en", it) }
 
         assertEquals(
-            listOf(SubtitleChoice(1, english.drop(1))),
+            listOf(SubtitleChoice("en", 1, english.drop(1))),
             subtitlesToSave(english, languages = listOf("en"), saved = english.take(1)),
         )
         assertEquals(emptyList<SubtitleChoice>(), subtitlesToSave(english, languages = listOf("en"), saved = english.take(2)))
@@ -72,7 +72,7 @@ class DownloadSubtitleLanguagesTest {
         val taiwanese = savable("zh-tw", "zh-tw")
 
         assertEquals(
-            listOf(SubtitleChoice(2, listOf(taiwanese))),
+            listOf(SubtitleChoice("zh", 2, listOf(taiwanese))),
             subtitlesToSave(listOf(taiwanese), languages = listOf("zh", "zh-tw"), saved = emptyList()),
         )
     }

@@ -416,8 +416,7 @@ object DownloadsRepository {
     /**
      * Fills in what a finished download needs offline: copies of its artwork, the title's original language for
      * the audio choice, the subtitles of its audio languages, and the languages of its audio and subtitles, saved
-     * and built in. Whatever can't be had now
-     * (no network) is tried again the next time the downloads load.
+     * and built in. Whatever can't be had now (no network) is tried again the next time the downloads load.
      */
     private fun describe(item: DownloadItem) {
         if (!item.needsDescription()) return
@@ -429,7 +428,8 @@ object DownloadsRepository {
                 val localArtwork = DownloadArtwork.save(current, localFileUri)
                 val contentLanguage = current.contentLanguage
                     ?: MetaDetailsRepository.fetch(current.parentMetaType, current.parentMetaId)?.originalLanguage()
-                val languages = current.languages ?: run {
+                // Read again while a subtitle language is pending, as its fetch failed (no network, addon down).
+                val languages = current.languages?.takeUnless { DownloadSubtitles.hasPending(localFileUri) } ?: run {
                     val fileLanguages = DownloadsPlatformDownloader
                         .readFileStart(localFileUri, MatroskaTracks.HeadBytes)
                         ?.let(MatroskaTracks::read)
@@ -548,7 +548,8 @@ object DownloadsRepository {
     private fun DownloadItem.needsDescription(): Boolean =
         status == DownloadStatus.Completed &&
             (contentLanguage == null || languages == null ||
-                !DownloadArtwork.isSaved(this))
+                !DownloadArtwork.isSaved(this) ||
+                localFileUri?.let(DownloadSubtitles::hasPending) == true)
 
     private fun DownloadItem.hasPlayableLocalFile(): Boolean =
         status == DownloadStatus.Completed &&

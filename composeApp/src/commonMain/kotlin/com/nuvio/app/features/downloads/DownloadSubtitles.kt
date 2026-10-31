@@ -32,7 +32,7 @@ internal object DownloadSubtitles {
     /**
      * Saves next to the video the subtitles of [languages] it has not saved yet: per language the best
      * [FullSubtitlesPerLanguage] full ones and [ForcedSubtitlesPerLanguage] forced one, so the player's list stays
-     * short.
+     * short. A language an addon or a subtitle request failed for stays pending and is tried again with the next call.
      */
     suspend fun prepare(
         item: DownloadItem,
@@ -44,10 +44,11 @@ internal object DownloadSubtitles {
         val saved = manifest.tracks.filter { storage.localFileUri(it.fileName) != null }.toMutableList()
         // The languages saved before need nothing more, unless one of their files is gone.
         val done = manifest.languages.takeIf { saved.size == manifest.tracks.size }.orEmpty()
-        val missing = languages.distinct() - done.toSet()
+        val missing = (languages + manifest.pending).distinct() - done.toSet()
         if (missing.isEmpty()) return@withContext
+        var listed = true
         val choices = subtitlesToSave(
-            available = available(item.subtitleRequests, item.sourceSubtitles),
+            available = available(item.subtitleRequests, item.sourceSubtitles) { listed = false },
             languages = missing,
             saved = saved.map {
                 SavableSubtitle(StreamSubtitle(it.sourceUrl, it.language), isForcedSubtitleFileName(it.fileName))
@@ -55,10 +56,13 @@ internal object DownloadSubtitles {
         )
         val permits = Semaphore(4)
         val fetched = coroutineScope {
-            choices.map { choice -> async { choice.fetch(permits) } }.awaitAll().flatten()
+            choices.map { choice -> async { choice.fetch(permits) } }.awaitAll()
         }
+        val incomplete = fetched.filterNot { it.complete }.map { it.language }.toSet()
+        // An addon that answered with no subtitles of a language leaves nothing to try again.
+        val finished = if (listed) missing - incomplete else emptyList()
         var nextFileIndex = (saved.maxOfOrNull { it.fileName.substringBefore('.').toIntOrNull() ?: -1 } ?: -1) + 1
-        for ((savable, body) in fetched) {
+        for ((savable, body) in fetched.flatMap { it.subtitles }) {
             currentCoroutineContext().ensureActive()
             val (subtitle, isForced) = savable
             val extension = PlayerSubtitleCueParser.fileExtension(body, subtitle.url)
@@ -67,14 +71,15 @@ internal object DownloadSubtitles {
             try {
                 storage.write(fileName, body)
                 saved += DownloadedSubtitle(subtitle.url, fileName, subtitle.language, subtitle.name)
-                storage.write("manifest.json", json.encodeToString(SubtitleManifest(done, saved.toList())))
+                storage.write("manifest.json", json.encodeToString(SubtitleManifest(done, missing, saved.toList())))
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
             }
         }
         currentCoroutineContext().ensureActive()
         runCatching {
-            storage.write("manifest.json", json.encodeToString(SubtitleManifest(done + missing, saved)))
+            val manifestText = json.encodeToString(SubtitleManifest(done + finished, missing - finished, saved))
+            storage.write("manifest.json", manifestText)
         }
         Unit
     }
@@ -86,8 +91,9 @@ internal object DownloadSubtitles {
     private suspend fun available(
         requests: List<SubtitleAddonRequest>,
         sourceSubtitles: List<StreamSubtitle>,
+        onAddonFailed: (SubtitleAddonRequest) -> Unit,
     ): List<SavableSubtitle> {
-        val addonSubtitles = loadAddonSubtitles(requests).preferringVideoHashMatches().map {
+        val addonSubtitles = loadAddonSubtitles(requests, onFailed = onAddonFailed).preferringVideoHashMatches().map {
             val subtitle = StreamSubtitle(url = it.url, language = it.language, name = it.display)
             SavableSubtitle(subtitle, addonSubtitleIsForced(it))
         }
@@ -97,24 +103,33 @@ internal object DownloadSubtitles {
             .filter { it.subtitle.url.startsWith("https://", true) || it.subtitle.url.startsWith("http://", true) }
     }
 
-    /** The first [SubtitleChoice.count] candidates that load, as subtitle and text. */
-    private suspend fun SubtitleChoice.fetch(permits: Semaphore): List<Pair<SavableSubtitle, String>> {
+    /** The first [SubtitleChoice.count] candidates that load; a request that fails leaves it incomplete. */
+    private suspend fun SubtitleChoice.fetch(permits: Semaphore): FetchedSubtitles {
         val fetched = mutableListOf<Pair<SavableSubtitle, String>>()
+        var failed = false
         for (candidate in candidates) {
             if (fetched.size == count) break
             val subtitle = candidate.subtitle
             val body = try {
                 permits.withPermit {
                     withTimeoutOrNull(15_000L) { httpGetTextWithHeaders(subtitle.url, subtitle.headers.orEmpty()) }
-                }?.takeIf { it.isNotBlank() && PlayerSubtitleCueParser.parse(it, subtitle.url).isNotEmpty() }
+                }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 null
             }
-            if (body != null) fetched += candidate to body
+            when {
+                body == null -> failed = true
+                body.isNotBlank() && PlayerSubtitleCueParser.parse(body, subtitle.url).isNotEmpty() ->
+                    fetched += candidate to body
+            }
         }
-        return fetched
+        return FetchedSubtitles(language, fetched, complete = fetched.size == count || !failed)
     }
+
+    /** Whether a language asked for the download is still to be fetched, as its addon or a subtitle failed. */
+    fun hasPending(localVideoUri: String): Boolean =
+        localVideoUri.startsWith("file:") && readManifest(DownloadSubtitleStorage(localVideoUri)).pending.isNotEmpty()
 
     fun localSubtitles(localVideoUri: String): List<StreamSubtitle> =
         savedSubtitles(localVideoUri).map { (track, uri) ->
@@ -151,7 +166,14 @@ internal object DownloadSubtitles {
 internal data class SavableSubtitle(val subtitle: StreamSubtitle, val isForced: Boolean)
 
 /** Subtitles of one language, full or forced, to save: the first [count] of [candidates] that load. */
-internal data class SubtitleChoice(val count: Int, val candidates: List<SavableSubtitle>)
+internal data class SubtitleChoice(val language: String, val count: Int, val candidates: List<SavableSubtitle>)
+
+/** The subtitles loaded for a [SubtitleChoice], as subtitle and text; incomplete when a request failed. */
+private class FetchedSubtitles(
+    val language: String,
+    val subtitles: List<Pair<SavableSubtitle, String>>,
+    val complete: Boolean,
+)
 
 // The best full subtitle and a spare for when it is off, and the forced one.
 internal const val FullSubtitlesPerLanguage = 2
@@ -174,15 +196,16 @@ internal fun subtitlesToSave(
             val count = limit - saved.count { it.fits() }
             if (count <= 0) return@mapNotNull null
             val candidates = available.filter { it.fits() && claimed.add(it.subtitle.url) }
-            SubtitleChoice(count, candidates).takeIf { candidates.isNotEmpty() }
+            SubtitleChoice(language, count, candidates).takeIf { candidates.isNotEmpty() }
         }
     }
 }
 
 @Serializable
 private data class SubtitleManifest(
-    // The languages whose subtitles were fetched.
+    // The languages whose subtitles were fetched, and those asked for whose fetch failed.
     val languages: List<String> = emptyList(),
+    val pending: List<String> = emptyList(),
     val tracks: List<DownloadedSubtitle> = emptyList(),
 )
 
