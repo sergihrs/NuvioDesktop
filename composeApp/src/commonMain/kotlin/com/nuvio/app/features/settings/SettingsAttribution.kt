@@ -22,10 +22,9 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun SettingsAttribution(
     isTablet: Boolean,
-    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = if (isTablet) 20.dp else 16.dp),
     ) {
