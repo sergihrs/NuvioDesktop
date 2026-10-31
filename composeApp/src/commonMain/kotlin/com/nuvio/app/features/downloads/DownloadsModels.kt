@@ -1,6 +1,7 @@
 package com.nuvio.app.features.downloads
 
 import com.nuvio.app.features.player.SubtitleAddonRequest
+import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamSubtitle
 import kotlinx.serialization.Serializable
 import kotlinx.coroutines.runBlocking
@@ -119,6 +120,28 @@ data class DownloadTorrentSource(
     val fileIdx: Int? = null,
     val filename: String? = null,
     val trackers: List<String> = emptyList(),
+)
+
+/** The movie or episode a download saves, with what the Downloads tab shows of it. */
+data class DownloadTarget(
+    val contentType: String,
+    val videoId: String,
+    val parentMetaId: String,
+    val parentMetaType: String,
+    val title: String,
+    val logo: String?,
+    val poster: String?,
+    val background: String?,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val episodeTitle: String? = null,
+    val episodeThumbnail: String? = null,
+)
+
+/** A download to start: what it saves and the stream it saves it from. */
+data class DownloadRequest(
+    val target: DownloadTarget,
+    val stream: StreamItem,
 )
 
 data class DownloadsUiState(

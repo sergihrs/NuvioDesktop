@@ -151,26 +151,26 @@ class DesktopDownloadSubtitlesTest {
     @Test
     fun aFinishedDownloadSavesTheSubtitlesOfItsAudioLanguages(): Unit = runBlocking {
         DownloadsRepository.enqueueFromStream(
-            contentType = "movie",
-            videoId = "tt1",
-            parentMetaId = "tt1",
-            parentMetaType = "movie",
-            title = "Movie",
-            logo = null,
-            poster = null,
-            background = null,
-            seasonNumber = null,
-            episodeNumber = null,
-            episodeTitle = null,
-            episodeThumbnail = null,
-            stream = StreamItem(
-                name = "Movie 1080p",
-                url = url("/german.mkv"),
-                addonName = "Test",
-                addonId = "test",
-                externalSubtitles = listOf(
-                    StreamSubtitle(url("/en.srt"), "eng", "English"),
-                    StreamSubtitle(url("/de.srt"), "ger", "German"),
+            DownloadRequest(
+                target = DownloadTarget(
+                    contentType = "movie",
+                    videoId = "tt1",
+                    parentMetaId = "tt1",
+                    parentMetaType = "movie",
+                    title = "Movie",
+                    logo = null,
+                    poster = null,
+                    background = null,
+                ),
+                stream = StreamItem(
+                    name = "Movie 1080p",
+                    url = url("/german.mkv"),
+                    addonName = "Test",
+                    addonId = "test",
+                    externalSubtitles = listOf(
+                        StreamSubtitle(url("/en.srt"), "eng", "English"),
+                        StreamSubtitle(url("/de.srt"), "ger", "German"),
+                    ),
                 ),
             ),
         )

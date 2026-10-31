@@ -656,6 +656,54 @@
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Trailers</string>
     <string name="downloads_audio_languages">Audio %1$s</string>
+    <string name="downloads_action_change">Change</string>
+    <string name="downloads_action_pick">Pick</string>
+    <string name="downloads_batch_not_started">%1$d of %2$d episodes didn&apos;t start: %3$s</string>
+    <string name="downloads_batch_progress">%1$d/%2$d downloaded</string>
+    <string name="downloads_checking_episodes">Checking the other episodes… %1$d/%2$d</string>
+    <plurals name="downloads_confirm_episodes">
+        <item quantity="one">Download %1$d episode</item>
+        <item quantity="other">Download %1$d episodes</item>
+    </plurals>
+    <string name="downloads_coverage_count">%1$d/%2$d</string>
+    <string name="downloads_coverage_whole_season">Whole season</string>
+    <string name="downloads_dialog_title">Download %1$s</string>
+    <string name="downloads_download_episode">Download episode</string>
+    <plurals name="downloads_download_season">
+        <item quantity="one">Download season (%1$d episode)</item>
+        <item quantity="other">Download season (%1$d episodes)</item>
+    </plurals>
+    <string name="downloads_episode_downloaded">Already downloaded</string>
+    <string name="downloads_episode_needs_pick">Needs a pick: no matching source</string>
+    <string name="downloads_episode_not_aired">Not aired yet</string>
+    <string name="downloads_episode_similar_release">Similar release</string>
+    <string name="downloads_matching_episodes">Matching the episodes… %1$d/%2$d</string>
+    <string name="downloads_pick_source_for">Pick a source for %1$s</string>
+    <plurals name="downloads_plan_downloaded">
+        <item quantity="one">%1$d already downloaded</item>
+        <item quantity="other">%1$d already downloaded</item>
+    </plurals>
+    <plurals name="downloads_plan_needs_pick">
+        <item quantity="one">%1$d needs a pick</item>
+        <item quantity="other">%1$d need a pick</item>
+    </plurals>
+    <plurals name="downloads_plan_not_aired">
+        <item quantity="one">%1$d not aired</item>
+        <item quantity="other">%1$d not aired</item>
+    </plurals>
+    <plurals name="downloads_plan_similar">
+        <item quantity="one">%1$d from a similar release</item>
+        <item quantity="other">%1$d from a similar release</item>
+    </plurals>
+    <plurals name="downloads_plan_will_download">
+        <item quantity="one">%1$d will download</item>
+        <item quantity="other">%1$d will download</item>
+    </plurals>
+    <string name="downloads_sources_empty">No downloadable sources</string>
+    <string name="downloads_sources_failed">Couldn&apos;t load the sources</string>
+    <string name="downloads_sources_for">Sources for %1$s</string>
+    <string name="downloads_sources_none_whole_season">No source covers the whole season</string>
+    <string name="downloads_whole_season_only">Whole season only</string>
     <string name="downloads_cd_downloading">Downloading</string>
     <string name="downloads_empty_message">Movies and episodes you download appear here.</string>
     <string name="downloads_empty_title">No downloads yet</string>
