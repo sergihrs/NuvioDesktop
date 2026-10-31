@@ -37,11 +37,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -100,6 +107,7 @@ import com.nuvio.app.navigation.AppRoute
 import com.nuvio.app.navigation.NuvioNavigator
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.app_brand_name
@@ -124,6 +132,7 @@ private val DesktopSidebarProfileStackRowHeight = 44.dp
 private val DesktopSidebarProfileStackRowGap = 4.dp
 private val DesktopSidebarProfileStackTopGap = 6.dp
 private val DesktopSidebarProfileStackNavGap = 12.dp
+private const val DesktopSidebarTooltipDelayMillis = 1_000L
 
 @Composable
 internal fun rememberGuardedPopBackStack(
@@ -727,14 +736,13 @@ internal fun AppLaunchOverlay(
 }
 
 @Composable
-internal fun DesktopHoverSidebar(
+internal fun DesktopSidebar(
     selectedTab: AppScreenTab,
     onTabSelected: (AppScreenTab) -> Unit,
     onProfileSelected: (NuvioProfile) -> Unit,
     onAddProfileRequested: () -> Unit,
     sidebarExpanded: Boolean = false,
     sidebarWidth: Dp = DesktopSidebarCollapsedWidth,
-    hoverSource: MutableInteractionSource = remember { MutableInteractionSource() },
     profileStackVisible: Boolean = false,
     onProfileStackVisibleChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -756,7 +764,6 @@ internal fun DesktopHoverSidebar(
         modifier = modifier
             .width(sidebarWidth)
             .fillMaxHeight()
-            .hoverable(hoverSource)
             .zIndex(NuvioTokens.Z.navigation),
         color = tokens.colors.background,
         contentColor = tokens.colors.textPrimary,
@@ -947,6 +954,7 @@ private fun DesktopSidebarProfileTrigger(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DesktopSidebarItem(
     label: String,
@@ -956,35 +964,63 @@ private fun DesktopSidebarItem(
     icon: @Composable (Color) -> Unit,
 ) {
     val tokens = MaterialTheme.nuvio
-    val contentColor = if (selected) tokens.colors.textPrimary else tokens.colors.textMuted
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val contentColor = if (selected || hovered) tokens.colors.textPrimary else tokens.colors.textMuted
     val iconColor = if (selected) tokens.colors.onAccent else contentColor
+    val iconSlotColor by animateColorAsState(
+        targetValue = when {
+            selected -> tokens.colors.accent
+            hovered -> tokens.colors.overlaySelected
+            else -> Color.Transparent
+        },
+        animationSpec = tween(NuvioTokens.Motion.fastMillis),
+        label = "desktop_sidebar_icon_slot",
+    )
+    // A collapsed rail names its tabs after a short hover; expanded rows already show the label.
+    val tooltipState = rememberTooltipState(isPersistent = true)
+    LaunchedEffect(hovered, expanded) {
+        if (hovered && !expanded) {
+            delay(DesktopSidebarTooltipDelayMillis)
+            tooltipState.show()
+        } else {
+            tooltipState.dismiss()
+        }
+    }
 
-    Surface(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(DesktopSidebarItemHeight)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        color = Color.Transparent,
-        shape = RoundedCornerShape(16.dp),
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Right),
+        tooltip = {
+            PlainTooltip(
+                containerColor = tokens.colors.surfacePopover,
+                contentColor = tokens.colors.textPrimary,
+            ) {
+                Text(text = label)
+            }
+        },
+        state = tooltipState,
+        enableUserInput = false,
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .height(DesktopSidebarItemHeight)
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                )
                 .padding(start = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(
-                modifier = Modifier.size(DesktopSidebarIconSlotSize),
-                color = if (selected) tokens.colors.accent else Color.Transparent,
-                shape = RoundedCornerShape(14.dp),
+            Box(
+                modifier = Modifier
+                    .size(DesktopSidebarIconSlotSize)
+                    .background(iconSlotColor, RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    icon(iconColor)
-                }
+                icon(iconColor)
             }
             AnimatedVisibility(
                 visible = expanded,
