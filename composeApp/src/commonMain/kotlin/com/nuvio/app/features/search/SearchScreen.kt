@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -49,6 +50,7 @@ import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioNetworkOfflineCard
 import com.nuvio.app.core.ui.DesktopPageHeaderGap
 import com.nuvio.app.core.ui.NuvioScreenHeader
+import com.nuvio.app.core.ui.nuvioBlockBringIntoView
 import com.nuvio.app.core.ui.nuvioConsumePointerEvents
 import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
 import com.nuvio.app.core.ui.withDuplicateSafeLazyKeys
@@ -136,12 +138,22 @@ fun SearchScreen(
     val fullyWatchedSeriesKeys by WatchedRepository.fullyWatchedSeriesKeys.collectAsStateWithLifecycle()
     val networkStatusUiState by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
+    // Desktop searches only when the user submits (Enter or a recent search); mobile searches as the user types.
+    var submittedQuery by rememberSaveable { mutableStateOf("") }
+    val searchQuery = if (isDesktop) submittedQuery else query
     var lastRequestedQuery by rememberSaveable { mutableStateOf<String?>(null) }
     var observedOfflineState by remember { mutableStateOf(false) }
-    val discoverInFocus by remember(query, listState) {
+    val discoverInFocus by remember(searchQuery, listState) {
         derivedStateOf {
-            query.isBlank() && listState.firstVisibleItemIndex > 0
+            searchQuery.isBlank() && listState.firstVisibleItemIndex > 0
         }
+    }
+    val focusManager = LocalFocusManager.current
+    val searchFieldAnchor = remember { SearchFieldAnchor() }
+
+    fun updateQuery(text: String) {
+        query = text
+        if (text.isBlank()) submittedQuery = ""
     }
 
     ScreenActivityEffect(scrollToTopRequests) { screenActive ->
@@ -161,14 +173,14 @@ fun SearchScreen(
         SearchRepository.refreshDiscover(addonsUiState.addons)
     }
 
-    ScreenActivityEffect(query, addonRefreshKey, homeCatalogSettingsUiState.hideUnreleasedContent) { screenActive ->
+    ScreenActivityEffect(searchQuery, addonRefreshKey, homeCatalogSettingsUiState.hideUnreleasedContent) { screenActive ->
         if (!screenActive) return@ScreenActivityEffect
-        val normalizedQuery = query.trim()
+        val normalizedQuery = searchQuery.trim()
         if (normalizedQuery.isBlank()) {
             lastRequestedQuery = null
             SearchRepository.clear()
         } else {
-            delay(350)
+            if (!isDesktop) delay(350)
             lastRequestedQuery = normalizedQuery
             SearchRepository.search(
                 query = normalizedQuery,
@@ -177,8 +189,8 @@ fun SearchScreen(
         }
     }
 
-    ScreenActivityEffect(listState, query, discoverUiState.canLoadMore, discoverUiState.isLoading) { screenActive ->
-        if (!screenActive || query.isNotBlank()) return@ScreenActivityEffect
+    ScreenActivityEffect(listState, searchQuery, discoverUiState.canLoadMore, discoverUiState.isLoading) { screenActive ->
+        if (!screenActive || searchQuery.isNotBlank()) return@ScreenActivityEffect
 
         snapshotFlow { listState.layoutInfo }
             .map { layoutInfo ->
@@ -192,16 +204,16 @@ fun SearchScreen(
             }
     }
 
-    ScreenActivityEffect(query, lastRequestedQuery, uiState.isLoading, uiState.sections) { screenActive ->
+    ScreenActivityEffect(searchQuery, lastRequestedQuery, uiState.isLoading, uiState.sections) { screenActive ->
         if (!screenActive) return@ScreenActivityEffect
-        val normalizedQuery = query.trim()
+        val normalizedQuery = searchQuery.trim()
         if (normalizedQuery.isBlank()) return@ScreenActivityEffect
         if (lastRequestedQuery != normalizedQuery) return@ScreenActivityEffect
         if (uiState.isLoading || uiState.sections.isEmpty()) return@ScreenActivityEffect
         SearchHistoryRepository.recordSearch(normalizedQuery)
     }
 
-    ScreenActivityEffect(networkStatusUiState.condition, query, addonRefreshKey) { screenActive ->
+    ScreenActivityEffect(networkStatusUiState.condition, searchQuery, addonRefreshKey) { screenActive ->
         if (!screenActive) return@ScreenActivityEffect
         when (networkStatusUiState.condition) {
             NetworkCondition.NoInternet,
@@ -214,7 +226,7 @@ fun SearchScreen(
                 if (!observedOfflineState) return@ScreenActivityEffect
                 observedOfflineState = false
 
-                val normalizedQuery = query.trim()
+                val normalizedQuery = searchQuery.trim()
                 if (normalizedQuery.isBlank()) {
                     SearchRepository.refreshDiscover(
                         addons = addonsUiState.addons,
@@ -236,7 +248,9 @@ fun SearchScreen(
     }
 
     BoxWithConstraints(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .then(if (isDesktop) searchFieldAnchor.pageModifier(focusManager) else Modifier),
     ) {
         val posterCardStyle = rememberPosterCardStyleUiState()
         val discoverColumns = remember(maxWidth, maxHeight, posterCardStyle.widthDp, isDesktop) {
@@ -253,7 +267,7 @@ fun SearchScreen(
             homeSectionHorizontalPaddingForWidth(maxWidth.value)
         }
         val headerTitle = when {
-            query.isNotBlank() -> stringResource(Res.string.compose_nav_search)
+            searchQuery.isNotBlank() -> stringResource(Res.string.compose_nav_search)
             discoverInFocus -> stringResource(Res.string.compose_search_discover_title)
             else -> stringResource(Res.string.compose_nav_search)
         }
@@ -265,7 +279,7 @@ fun SearchScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
         stickyHeader {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(modifier = Modifier.fillMaxWidth().nuvioBlockBringIntoView()) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -284,41 +298,60 @@ fun SearchScreen(
                         modifier = Modifier.height(if (isDesktop) DesktopPageHeaderGap else 6.dp),
                     )
                     androidx.compose.foundation.layout.Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        NuvioInputField(
-                            value = query,
-                            onValueChange = {
-                                focusRequester.captureFocus()
-                                query = it
-                            },
-                            placeholder = stringResource(Res.string.compose_search_placeholder),
-                            modifier = Modifier
-                                .focusRequester(focusRequester)
-                                .onFocusChanged {
-                                    isSearchFocused = it.isFocused
-                                    if (query.isNotBlank()) focusRequester.captureFocus()
+                        val searchField = @Composable { fieldModifier: Modifier ->
+                            NuvioInputField(
+                                value = query,
+                                onValueChange = {
+                                    if (!isDesktop) focusRequester.captureFocus()
+                                    updateQuery(it)
                                 },
-                            trailingContent = if (query.isNotBlank()) {
-                                {
-                                    IconButton(onClick = { query = "" }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = stringResource(Res.string.compose_search_clear),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                placeholder = stringResource(Res.string.compose_search_placeholder),
+                                modifier = fieldModifier
+                                    .focusRequester(focusRequester)
+                                    .onFocusChanged {
+                                        isSearchFocused = it.isFocused
+                                        if (!isDesktop && query.isNotBlank()) focusRequester.captureFocus()
+                                    },
+                                trailingContent = if (query.isNotBlank()) {
+                                    {
+                                        IconButton(onClick = { updateQuery("") }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = stringResource(Res.string.compose_search_clear),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
-                                }
-                            } else {
-                                null
-                            },
-                        )
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                        if (isDesktop) {
+                            SearchFieldWithSuggestions(
+                                anchor = searchFieldAnchor,
+                                query = query,
+                                recentSearches = recentSearches,
+                                expanded = isSearchFocused,
+                                onSubmit = { text ->
+                                    query = text
+                                    submittedQuery = text.trim()
+                                },
+                                onRemoveSuggestion = SearchHistoryRepository::removeSearch,
+                                onDismiss = focusManager::clearFocus,
+                                field = searchField,
+                            )
+                        } else {
+                            searchField(Modifier)
+                        }
                     }
                     androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(14.dp))
                 }
             }
         }
 
-        if (query.isBlank()) {
-            if (isSearchFocused && recentSearches.isNotEmpty()) {
+        if (searchQuery.isBlank()) {
+            if (!isDesktop && isSearchFocused && recentSearches.isNotEmpty()) {
                 focusRequester.captureFocus()
                 item(key = "recent_searches") {
                     SearchRecentSection(
@@ -353,7 +386,7 @@ fun SearchScreen(
                     onPosterLongClick = onPosterLongClick,
                 )
             } else {
-                val normalizedQuery = query.trim()
+                val normalizedQuery = searchQuery.trim()
                 val isWaitingForSearch = normalizedQuery.isNotBlank() && lastRequestedQuery != normalizedQuery
                 when {
                     isWaitingForSearch -> {
