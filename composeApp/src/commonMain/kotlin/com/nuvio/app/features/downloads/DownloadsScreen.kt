@@ -560,21 +560,34 @@ internal fun downloadStatusText(item: DownloadItem): String {
 }
 
 /**
- * The languages a finished download plays with, e.g. "Audio DE, EN • Subs EN, FR • Forced DE". Forced subtitles
+ * The languages a finished download plays with, e.g. "Audio DE, EN • Subs EN, FR +12 • Forced DE". Forced subtitles
  * get their own part: they translate only the foreign-language lines and signs of the audio in their language.
+ * Regional variants count as their language. A file can carry dozens of built-in subtitles, so subtitles name only
+ * the user's own languages (the ones the download saved, and the audio's) and count the rest.
  */
 @Composable
 private fun downloadLanguagesText(item: DownloadItem): String? {
     val languages = item.languages ?: return null
+    val own = (item.subtitleLanguages.orEmpty() + languages.audio).map(::baseLanguage).toSet()
     return listOfNotNull(
-        languages.audio.languageCodes()?.let { stringResource(Res.string.downloads_audio_languages, it) },
-        languages.subtitles.languageCodes()?.let { stringResource(Res.string.downloads_subtitle_languages, it) },
-        languages.forcedSubtitles.languageCodes()
+        languages.audio.languageSummary(own)?.let { stringResource(Res.string.downloads_audio_languages, it) },
+        languages.subtitles.languageSummary(own)?.let { stringResource(Res.string.downloads_subtitle_languages, it) },
+        languages.forcedSubtitles.languageSummary(own)
             ?.let { stringResource(Res.string.downloads_forced_subtitle_languages, it) },
     ).takeIf { it.isNotEmpty() }?.joinToString(" • ")
 }
 
-private fun List<String>.languageCodes(): String? = takeIf { it.isNotEmpty() }?.joinToString(", ") { it.uppercase() }
+/** "EN, ES +31": only the [own] base languages (the first [ShownOtherLanguages] when none is there), then how many more. */
+internal fun List<String>.languageSummary(own: Set<String>): String? {
+    val all = map(::baseLanguage).distinct().takeIf { it.isNotEmpty() } ?: return null
+    val shown = all.filter { it in own }.ifEmpty { all.take(ShownOtherLanguages) }
+    val codes = shown.joinToString(", ") { it.uppercase() }
+    return if (all.size > shown.size) "$codes +${all.size - shown.size}" else codes
+}
+
+private const val ShownOtherLanguages = 3
+
+private fun baseLanguage(code: String): String = code.substringBefore('-').lowercase()
 
 private fun formatBytes(bytes: Long): String {
     if (bytes <= 0L) return "0 ${localizedByteUnit("B")}"
