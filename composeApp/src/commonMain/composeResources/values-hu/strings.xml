@@ -1368,7 +1368,6 @@
     <string name="compose_settings_page_streams">Streamek</string>
     <string name="settings_appearance_section_streams">STREAMEK</string>
     <string name="compose_settings_root_advanced_description">Indítási és profil működés</string>
-    <string name="compose_settings_root_advanced_section">HALADÓ</string>
     <string name="compose_settings_root_streams_description">Stream találatok megjelenítése és jelvény URL szabályok.</string>
     <string name="settings_advanced_section_startup">INDÍTÁS</string>
     <string name="settings_advanced_section_cache">GYORSÍTÓTÁR</string>

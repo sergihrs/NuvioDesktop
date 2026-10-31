@@ -441,7 +441,6 @@
     <string name="compose_settings_root_account_description">Conta e estado de sincronização</string>
     <string name="compose_settings_root_account_section">CONTA</string>
     <string name="compose_settings_root_advanced_description">Arranque e comportamento dos perfis.</string>
-    <string name="compose_settings_root_advanced_section">AVANÇADO</string>
     <string name="compose_settings_root_appearance_description">Estrutura da página inicial e estilos dos cartazes.</string>
     <string name="compose_settings_root_check_updates_description">Transferir a versão mais recente</string>
     <string name="compose_settings_root_check_updates_title">Procurar atualizações</string>

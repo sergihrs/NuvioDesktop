@@ -531,7 +531,6 @@
     <string name="compose_settings_root_account_description">Conta e status de sincronização</string>
     <string name="compose_settings_root_account_section">CONTA</string>
     <string name="compose_settings_root_advanced_description">Inicialização e comportamento dos perfis.</string>
-    <string name="compose_settings_root_advanced_section">AVANÇADO</string>
     <string name="compose_settings_root_appearance_description">Início, streams, coleções e páginas de detalhes</string>
     <string name="compose_settings_root_check_updates_description">Baixar a versão mais recente</string>
     <string name="compose_settings_root_check_updates_title">Verificar atualizações</string>

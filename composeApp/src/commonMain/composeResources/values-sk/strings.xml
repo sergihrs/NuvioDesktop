@@ -432,7 +432,6 @@
     <string name="compose_settings_root_account_description">Stav účtu a synchronizácie</string>
     <string name="compose_settings_root_account_section">ÚČET</string>
     <string name="compose_settings_root_advanced_description">Správanie pri spustení a profiloch.</string>
-    <string name="compose_settings_root_advanced_section">POKROČILÉ</string>
     <string name="compose_settings_root_appearance_description">Štruktúra domovskej obrazovky a štýly plagátov</string>
     <string name="compose_settings_root_check_updates_description">Stiahnuť najnovšie vydanie</string>
     <string name="compose_settings_root_check_updates_title">Skontrolovať aktualizácie</string>
