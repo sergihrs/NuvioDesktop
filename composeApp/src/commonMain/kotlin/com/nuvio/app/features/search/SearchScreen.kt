@@ -49,6 +49,7 @@ import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioNetworkOfflineCard
 import com.nuvio.app.core.ui.DesktopPageHeaderGap
 import com.nuvio.app.core.ui.NuvioScreenHeader
+import com.nuvio.app.core.ui.nuvioBlockBringIntoView
 import com.nuvio.app.core.ui.nuvioConsumePointerEvents
 import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
 import com.nuvio.app.core.ui.withDuplicateSafeLazyKeys
@@ -265,7 +266,7 @@ fun SearchScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
         stickyHeader {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(modifier = Modifier.fillMaxWidth().nuvioBlockBringIntoView()) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
