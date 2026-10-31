@@ -1,7 +1,12 @@
 package com.nuvio.app.features.streams
 
+import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.AddonManifest
 import com.nuvio.app.features.addons.ManagedAddon
+import com.nuvio.app.features.addons.buildAddonResourceUrl
+import com.nuvio.app.features.addons.fetchAddonResponseText
+import com.nuvio.app.features.debrid.DebridSettings
+import com.nuvio.app.features.debrid.DebridStreamPresentation
 import com.nuvio.app.features.plugins.PluginRepositoryItem
 import com.nuvio.app.features.plugins.PluginRuntimeResult
 import com.nuvio.app.features.plugins.PluginScraper
@@ -19,6 +24,60 @@ internal data class InstalledStreamAddonTarget(
 
 internal fun ManagedAddon.streamAddonInstanceId(manifestId: String): String =
     "addon:$manifestId:$manifestUrl"
+
+private val streamFetchLog = Logger.withTag("StreamFetch")
+
+/** The addons among these that serve streams for [type] [videoId], in the same order. */
+internal fun List<ManagedAddon>.streamAddonTargets(type: String, videoId: String): List<InstalledStreamAddonTarget> =
+    mapNotNull { addon ->
+        val manifest = addon.manifest ?: return@mapNotNull null
+        if (!manifest.supportsStream(type, videoId)) return@mapNotNull null
+
+        InstalledStreamAddonTarget(
+            addonName = addon.displayTitle.ifBlank { manifest.name },
+            addonId = addon.streamAddonInstanceId(manifest.id),
+            manifest = manifest,
+        )
+    }
+
+/** This addon's streams for [type] [videoId]; a failed fetch comes back as the group's error. */
+internal suspend fun InstalledStreamAddonTarget.fetchStreamGroup(
+    type: String,
+    videoId: String,
+    forceRefresh: Boolean = false,
+): AddonStreamGroup {
+    val url = buildAddonResourceUrl(
+        manifestUrl = manifest.transportUrl,
+        resource = "stream",
+        type = type,
+        id = videoId,
+    )
+    streamFetchLog.d { "Fetching streams from: $url" }
+    return runCatchingUnlessCancelled {
+        StreamParser.parse(
+            payload = fetchAddonResponseText(url = url, forceRefresh = forceRefresh),
+            addonName = addonName,
+            addonId = addonId,
+            addonLogo = manifest.logoUrl,
+        )
+    }.fold(
+        onSuccess = { streams ->
+            streamFetchLog.d { "Got ${streams.size} streams from $addonName" }
+            AddonStreamGroup(addonName, addonId, streams, isLoading = false)
+        },
+        onFailure = { error ->
+            streamFetchLog.w(error) { "Failed to fetch streams from $addonName" }
+            AddonStreamGroup(addonName, addonId, emptyList(), isLoading = false, error = error.message)
+        },
+    )
+}
+
+/** The group as the streams list shows it: with the user's badges and debrid stream formatting. */
+internal fun AddonStreamGroup.presented(rules: StreamBadgeRules, debridSettings: DebridSettings): AddonStreamGroup {
+    val badgeGroup = StreamBadgePresentation.apply(groups = listOf(this), rules = rules).firstOrNull() ?: this
+    return DebridStreamPresentation.apply(groups = listOf(badgeGroup), settings = debridSettings).firstOrNull()
+        ?: badgeGroup
+}
 
 internal data class PluginProviderGroup(
     val addonId: String,
