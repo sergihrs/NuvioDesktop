@@ -107,7 +107,7 @@ import org.jetbrains.compose.resources.stringResource
 private val SettingsSearchRevealThreshold = 28.dp
 private const val SettingsSearchRevealAnimationMillis = 240L
 private const val SettingsSearchRevealHapticDelayMillis = 90L
-private val SettingsContentMaxWidth = 720.dp
+private val SettingsContentMaxWidth = 1600.dp
 
 @Composable
 private fun watchPartyRow(onClick: () -> Unit): (() -> Unit)? {
@@ -1100,7 +1100,8 @@ private fun TabletSettingsScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .nestedScroll(rootSearchRevealConnection),
-                    // Rows keep a readable width and stay left-aligned under the title.
+                    // Rows fill the page like Library and Search; only very wide windows stop them
+                    // short, still left-aligned under the title.
                     contentPadding = PaddingValues(
                         start = pageInset,
                         top = DesktopPageHeaderGap,
