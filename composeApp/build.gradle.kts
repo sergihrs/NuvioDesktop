@@ -1275,6 +1275,10 @@ compose.desktop {
             "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED",
             "--add-opens=java.desktop/sun.awt.windows=ALL-UNNAMED",
             "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED",
+            // Skiko calls System.gc() every 30 s while frames are being drawn, to free native Skia memory.
+            // By default that is a stop-the-world full GC: a 35-100 ms freeze mid-scroll. A concurrent
+            // cycle frees the same memory with pauses of a few ms.
+            "-XX:+ExplicitGCInvokesConcurrent",
             smokePlayerUrl?.takeIf { it.isNotBlank() }?.let { "-Dnuvio.desktop.smokePlayerUrl=$it" },
         )
 
