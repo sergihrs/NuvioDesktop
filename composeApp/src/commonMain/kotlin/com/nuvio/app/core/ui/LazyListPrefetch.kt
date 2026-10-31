@@ -57,19 +57,20 @@ private class BetweenFramesPrefetchStrategy(
 }
 
 /**
- * Runs prefetch requests on the UI thread in slices of a few milliseconds, each queued behind whatever the
- * thread already has to do (frames included), until none are left.
+ * Runs prefetch requests on the UI thread in slices, each queued behind whatever the thread already has to do
+ * (frames included), until none are left. A request only starts a step (composing or measuring one item) that
+ * Compose expects to fit the time left, so a slice no step fits in grows until one does: on a slow CPU one
+ * poster can take longer than the usual slice.
  */
 @OptIn(ExperimentalFoundationApi::class)
 private object BetweenFramesPrefetchScheduler : PrefetchScheduler, PrefetchRequestScope, Runnable {
-    private val Slice = 4.milliseconds
-    // A step Compose estimates longer than a slice would wait forever, so it gets one long slice instead.
-    private val StalledSlice = 100.milliseconds
-    private val StallThreshold = 0.2.milliseconds
+    private val MinSlice = 4.milliseconds
+    private val MaxSlice = 64.milliseconds
+    private val IdleStep = 0.2.milliseconds
 
     private val requests = ArrayDeque<PrefetchRequest>()
     private var posted = false
-    private var stalled = false
+    private var slice = MinSlice
     private var deadline = TimeSource.Monotonic.markNow()
 
     override fun schedulePrefetch(prefetchRequest: PrefetchRequest) {
@@ -82,18 +83,19 @@ private object BetweenFramesPrefetchScheduler : PrefetchScheduler, PrefetchReque
 
     override fun run() {
         posted = false
-        deadline = TimeSource.Monotonic.markNow() + if (stalled) StalledSlice else Slice
-        stalled = false
+        deadline = TimeSource.Monotonic.markNow() + slice
         while (requests.isNotEmpty() && availableTimeNanos() > 0L) {
-            val start = TimeSource.Monotonic.markNow()
-            if (with(requests.first()) { execute() }) {
-                // Still has work: either the slice ran out, or the next step didn't fit and nothing ran.
-                stalled = start.elapsedNow() < StallThreshold
+            val stepStart = TimeSource.Monotonic.markNow()
+            val more = with(requests.first()) { execute() }
+            if (!more) {
+                requests.removeFirst()
+            } else {
+                // Still has work: the slice ran out, or nothing ran because the next step doesn't fit in it.
+                if (stepStart.elapsedNow() < IdleStep) slice = (slice * 2).coerceAtMost(MaxSlice)
                 break
             }
-            requests.removeFirst()
         }
-        if (requests.isNotEmpty()) post()
+        if (requests.isEmpty()) slice = MinSlice else post()
     }
 
     private fun post() {
