@@ -27,7 +27,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -40,6 +43,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.NuvioInputField
@@ -124,6 +128,16 @@ class SearchSuggestionsTest {
 
         assertEquals(listOf("Dune"), submitted)
         popup().assertCountEquals(0)
+    }
+
+    @Test
+    fun pickedEntryPutsTheCursorAtItsEnd() {
+        setContent()
+        focusField()
+        field().performTextInput("bat")
+        compose.onNodeWithText("Batman Begins").performClick()
+
+        field().assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(13)))
     }
 
     @Test
