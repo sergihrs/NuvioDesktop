@@ -30,6 +30,8 @@ data class SubtitleAddonRequest(
     val url: String,
     val addonId: String,
     val addonName: String,
+    /** The playing file's name, sent to the addon; a hash match counts only for a subtitle of the same release. */
+    val videoFileName: String? = null,
 )
 
 internal fun addonSubtitleRequests(
@@ -40,6 +42,7 @@ internal fun addonSubtitleRequests(
     if (ServerItemRef.isServerId(videoId)) return emptyList()
     val requestType = canonicalSubtitleType(type)
     val extraPathSegment = buildSubtitleExtraPathSegment(videoParams)
+    val videoFileName = videoParams?.normalized()?.filename
     return AddonRepository.uiState.value.addons.enabledAddons().mapNotNull { addon ->
         val manifest = addon.manifest ?: return@mapNotNull null
         if (manifest.resources.none { resource ->
@@ -56,6 +59,7 @@ internal fun addonSubtitleRequests(
             ),
             addonId = manifest.id,
             addonName = addon.displayTitle,
+            videoFileName = videoFileName,
         )
     }
 }
@@ -101,7 +105,12 @@ private suspend fun parseAddonSubtitles(response: String, request: SubtitleAddon
             ),
             addonName = request.addonName,
             isVideoHashMatch = (obj[SubtitleMatchedByField] as? JsonPrimitive)?.contentOrNull ==
-                SubtitleMatchedByVideoHash,
+                SubtitleMatchedByVideoHash &&
+                isSubtitleForRelease(
+                    releaseName = obj.stringValue(SubtitleReleaseNameField),
+                    subtitleFileName = obj.stringValue(SubtitleFileNameField),
+                    videoFileName = request.videoFileName,
+                ),
             fileName = obj.stringValue(SubtitleFileNameField),
         )
     }
@@ -109,14 +118,33 @@ private suspend fun parseAddonSubtitles(response: String, request: SubtitleAddon
 
 /**
  * The OpenSubtitles v3 addon tags every result with how it was matched (`"m": "i"` for the IMDb id,
- * `"m": "h"` for the `videoHash` extra) and lists hash matches first. A hash match was timed for
- * this exact file, so it needs no subtitle delay.
+ * `"m": "h"` for the `videoHash` extra) and lists hash matches first. Its hash table links one file to
+ * subtitles of many releases (35 subtitles of 20 releases for one 1080p movie file), timed differently,
+ * so only a hash match made for the same release as the file is taken as timed for it.
  */
 private const val SubtitleMatchedByField = "m"
 private const val SubtitleMatchedByVideoHash = "h"
 
 /** OpenSubtitles v3 also gives the subtitle's file name, e.g. "Show.S02E06.720p.WEB-DL_forced.srt". */
 private const val SubtitleFileNameField = "subtitleFileName"
+
+/** And the release the subtitle was made for, e.g. "Movie.1995.1080p.BluRay.x264-GROUP". */
+private const val SubtitleReleaseNameField = "movieReleaseName"
+
+private val FileExtensionPattern = Regex("\\.(srt|ass|ssa|vtt|sub|mkv|mp4|avi|m4v|webm)$", RegexOption.IGNORE_CASE)
+private val NonAlphanumericPattern = Regex("[^a-z0-9]")
+
+/**
+ * Whether a subtitle was made for the release of [videoFileName]: its release name, or its file name (which may
+ * add a language or track, "Movie.1995.1080p.BluRay.x264-GROUP_track3_eng.srt"), names the same release.
+ */
+internal fun isSubtitleForRelease(releaseName: String?, subtitleFileName: String?, videoFileName: String?): Boolean {
+    val release = videoFileName?.releaseKey()?.takeIf { it.isNotEmpty() } ?: return false
+    return releaseName?.releaseKey() == release || subtitleFileName?.releaseKey()?.startsWith(release) == true
+}
+
+private fun String.releaseKey(): String =
+    substringAfterLast('/').replace(FileExtensionPattern, "").lowercase().replace(NonAlphanumericPattern, "")
 
 private fun canonicalSubtitleType(type: String): String =
     if (type.equals("tv", ignoreCase = true)) "series" else type.lowercase()

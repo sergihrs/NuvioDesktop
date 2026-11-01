@@ -373,7 +373,7 @@ data class PlayerControlSubtitleOptionItem(
     val title: String = "",
     val metadata: String = "",
     val isSelected: Boolean = false,
-    /** An addon subtitle the addon matched by the playing file's hash. */
+    /** An addon subtitle the addon matched by the playing file's hash, made for the same release. */
     val isVideoHashMatch: Boolean = false,
     val isAutoSynced: Boolean = false,
 )
