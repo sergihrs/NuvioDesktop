@@ -6,6 +6,8 @@ import com.nuvio.app.features.debrid.DebridStreamPreferences
 import com.nuvio.app.features.debrid.DebridStreamResolution
 import com.nuvio.app.features.streams.FilenameEpisodeMatcher
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.streams.statedSeeders
+import com.nuvio.app.features.streams.statedSize
 import kotlin.math.abs
 
 /** One episode of the season a season download plans for. */
@@ -160,15 +162,12 @@ private data class ReleaseTraits(
     val seeders: Int?,
 ) {
     companion object {
-        private val sizeRegex = Regex("""(\d+(?:[.,]\d+)?)\s*(TB|GB|MB|KB|TiB|GiB|MiB|KiB)\b""", RegexOption.IGNORE_CASE)
-        private val seedersRegex = Regex("""👤\s*(\d+)""")
         // The group a scene-style name ends in, as in "...H.265-GROUP.mkv".
         private val trailingGroupRegex = Regex("""-([A-Za-z0-9]{2,20})$""")
         private val extensionRegex = Regex("""\.(mkv|mp4|avi|m4v|ts|webm)$""", RegexOption.IGNORE_CASE)
 
         fun of(stream: StreamItem): ReleaseTraits {
             val facts = DebridStreamMetadata.facts(stream, DebridStreamPreferences())
-            val texts = stream.texts()
             val names = stream.releaseNames()
             return ReleaseTraits(
                 // The season and episode it names, as in "S02E03" or "2x03", from its filename or else its title.
@@ -181,20 +180,9 @@ private data class ReleaseTraits(
                     ?: names.firstNotNullOfOrNull { name ->
                         trailingGroupRegex.find(name.replace(extensionRegex, ""))?.groupValues?.get(1)
                     },
-                size = facts.size ?: texts.firstNotNullOfOrNull { sizeRegex.find(it)?.toBytes() },
-                seeders = texts.firstNotNullOfOrNull { seedersRegex.find(it)?.groupValues?.get(1)?.toIntOrNull() },
+                size = facts.size ?: stream.statedSize(),
+                seeders = stream.statedSeeders(),
             )
-        }
-
-        private fun MatchResult.toBytes(): Long? {
-            val value = groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
-            val unit = when (groupValues[2].uppercase().first()) {
-                'T' -> 1L shl 40
-                'G' -> 1L shl 30
-                'M' -> 1L shl 20
-                else -> 1L shl 10
-            }
-            return (value * unit).toLong()
         }
     }
 }

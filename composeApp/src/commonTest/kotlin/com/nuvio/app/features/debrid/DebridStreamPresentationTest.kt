@@ -340,6 +340,21 @@ class DebridStreamPresentationTest {
     }
 
     @Test
+    fun `reads the codec however the release name spells it`() {
+        fun encode(filename: String) = DebridStreamMetadata.facts(
+            stream = localTorboxStream(filename = filename, size = 1_000_000_000),
+            preferences = DebridStreamPreferences(),
+        ).encode
+
+        assertEquals(DebridStreamEncode.HEVC, encode("Show.S01E01.2160p.WEB-DL.DD5.1.H.265-GRP.mkv"))
+        assertEquals(DebridStreamEncode.HEVC, encode("Show S01E01 2160p WEB-DL DDP5 1 H 265-GRP.mkv"))
+        assertEquals(DebridStreamEncode.HEVC, encode("Show.S01E01.1080p.WEB-DL.x265-GRP.mkv"))
+        assertEquals(DebridStreamEncode.AVC, encode("Show.S01E01.1080p.WEB-DL.DDP5.1.H.264-GRP.mkv"))
+        assertEquals(DebridStreamEncode.AVC, encode("Show S01E01 1080p WEB-DL DDP2 0 H 264-GRP.mkv"))
+        assertEquals(DebridStreamEncode.UNKNOWN, encode("Show.S01E01.1080p.WEB-DL-GRP.mkv"))
+    }
+
+    @Test
     fun `reads languages from release name words when the stream has no parsed languages`() {
         fun languages(filename: String) = DebridStreamMetadata.facts(
             stream = localTorboxStream(filename = filename, size = 1_000_000_000),
