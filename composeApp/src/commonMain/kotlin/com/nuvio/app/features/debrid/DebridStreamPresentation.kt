@@ -165,6 +165,8 @@ internal object DebridStreamMetadata {
     private val releaseGroupRegex = Regex("-([a-z0-9][a-z0-9._]{1,24})($|\\.)", RegexOption.IGNORE_CASE)
     private val nonAlphanumericRegex = Regex("[^a-z0-9]")
     private val nonAlphanumericOrPlusRegex = Regex("[^a-z0-9+]")
+    private val hevcTokens = listOf("hevc", "h265", "x265", "h.265", "h 265")
+    private val avcTokens = listOf("avc", "h264", "x264", "h.264", "h 264")
     private val resolutionTokens = listOf(
         resolutionRegex("2160p?", "4k", "uhd") to DebridStreamResolution.P2160,
         resolutionRegex("1440p?", "2k") to DebridStreamResolution.P1440,
@@ -394,8 +396,9 @@ internal object DebridStreamMetadata {
         val text = listOfNotNull(parsedCodec, searchText).joinToString(" ").lowercase()
         return when {
             text.hasToken("av1") -> DebridStreamEncode.AV1
-            text.hasToken("hevc") || text.hasToken("h265") || text.hasToken("x265") -> DebridStreamEncode.HEVC
-            text.hasToken("avc") || text.hasToken("h264") || text.hasToken("x264") -> DebridStreamEncode.AVC
+            // Scene names also spell the codec "H.265" or "H 265".
+            hevcTokens.any { text.hasToken(it) } -> DebridStreamEncode.HEVC
+            avcTokens.any { text.hasToken(it) } -> DebridStreamEncode.AVC
             text.hasToken("xvid") -> DebridStreamEncode.XVID
             text.hasToken("divx") -> DebridStreamEncode.DIVX
             else -> DebridStreamEncode.UNKNOWN
