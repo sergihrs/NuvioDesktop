@@ -45,6 +45,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -109,7 +110,9 @@ import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watched.watchedItemKeys
 import com.nuvio.app.isDesktop
 import com.nuvio.app.navigation.LocalUseNativeNavigation
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -767,6 +770,7 @@ private data class StreamSourceRenderModel(
 private data class StreamCardRenderModel(
     val lazyKey: String,
     val stream: StreamItem,
+    val recommended: Boolean,
 )
 
 @Composable
@@ -785,10 +789,17 @@ internal fun StreamList(
     val hasGroups = filteredGroups.isNotEmpty()
     val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() }
     val anyLoading = filteredGroups.any { it.isLoading }
-    val streamSections = remember(filteredGroups) {
-        buildStreamSectionRenderModels(filteredGroups)
+    val runtimeMinutes = LocalStreamRuntimeMinutes.current
+    // Recommending reads every stream's texts, which takes long lists past a frame: done off the UI thread.
+    val streamSections by produceState(
+        initialValue = remember { buildStreamSectionRenderModels(filteredGroups, runtimeMinutes = null) },
+        filteredGroups,
+        runtimeMinutes,
+    ) {
+        value = withContext(Dispatchers.Default) { buildStreamSectionRenderModels(filteredGroups, runtimeMinutes) }
     }
     val torrentNotSupportedText = stringResource(Res.string.streams_torrent_not_supported)
+    val recommendedText = stringResource(Res.string.streams_recommended)
     val listState = rememberLazyListState()
     val fetchingText = stringResource(Res.string.streams_fetching)
     val findingStreamsText = stringResource(Res.string.streams_finding_streams)
@@ -863,6 +874,7 @@ internal fun StreamList(
                             showAddonLogo = streamBadgeSettings.showAddonLogo,
                             badgePlacement = streamBadgeSettings.badgePlacement,
                             torrentNotSupportedText = torrentNotSupportedText,
+                            recommendedText = recommendedText,
                             fetchingText = fetchingText,
                             onStreamSelected = onStreamSelected,
                             onStreamLongPress = onStreamLongPress,
@@ -899,13 +911,17 @@ internal fun StreamList(
     }
 }
 
-private fun buildStreamSectionRenderModels(groups: List<AddonStreamGroup>): List<StreamSectionRenderModel> =
+private fun buildStreamSectionRenderModels(
+    groups: List<AddonStreamGroup>,
+    runtimeMinutes: Int?,
+): List<StreamSectionRenderModel> =
     groups
         .withDuplicateSafeLazyKeys { group -> streamSectionRenderKey(group) }
         .map { keyedGroup ->
             val group = keyedGroup.value
             val sectionKey = keyedGroup.lazyKey.toString()
-            val streamsBySource = group.streams.groupBy(::streamSourceName)
+            val recommendation = recommendStreams(group.streams, runtimeMinutes)
+            val streamsBySource = recommendation.streams.groupBy(::streamSourceName)
             val sortedSources = streamsBySource.keys.sortedBy { it.lowercase() }
 
             StreamSectionRenderModel(
@@ -928,6 +944,7 @@ private fun buildStreamSectionRenderModels(groups: List<AddonStreamGroup>): List
                                 StreamCardRenderModel(
                                     lazyKey = keyedStream.lazyKey.toString(),
                                     stream = keyedStream.value,
+                                    recommended = keyedStream.value in recommendation.recommended,
                                 )
                             },
                     )
@@ -945,6 +962,7 @@ private fun LazyListScope.streamSection(
     showAddonLogo: Boolean,
     badgePlacement: StreamBadgePlacement,
     torrentNotSupportedText: String,
+    recommendedText: String,
     fetchingText: String,
     onStreamSelected: (stream: StreamItem, resumePositionMs: Long?, resumeProgressFraction: Float?) -> Unit,
     onStreamLongPress: (StreamItem) -> Unit,
@@ -1013,6 +1031,7 @@ private fun LazyListScope.streamSection(
                         onStreamSecondaryClick(stream, position)
                     }
                 },
+                tag = recommendedText.takeIf { renderItem.recommended },
             )
             Spacer(modifier = Modifier.height(10.dp))
         }

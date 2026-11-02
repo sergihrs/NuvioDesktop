@@ -54,3 +54,8 @@ internal fun parseRuntimeMinutes(rawRuntime: String?): Int? {
 
     return null
 }
+
+/** How long [episode] of [season] runs in minutes, else the title itself: a movie, or a show's usual episode. */
+internal fun MetaDetails.runtimeMinutes(season: Int?, episode: Int?): Int? =
+    videos.firstOrNull { season != null && it.season == season && it.episode == episode }?.runtime
+        ?: parseRuntimeMinutes(runtime)

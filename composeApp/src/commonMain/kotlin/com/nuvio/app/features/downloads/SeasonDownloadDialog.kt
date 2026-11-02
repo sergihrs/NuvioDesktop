@@ -14,10 +14,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -39,11 +41,15 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaVideo
+import com.nuvio.app.features.details.runtimeMinutes
 import com.nuvio.app.features.streams.AddonStreamGroup
+import com.nuvio.app.features.streams.LocalStreamRuntimeMinutes
 import com.nuvio.app.features.streams.StreamBadgeSettingsRepository
 import com.nuvio.app.features.streams.StreamCard
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.streams.StreamRecommendation
 import com.nuvio.app.features.streams.fetchInstalledAddonStreams
+import com.nuvio.app.features.streams.recommendStreams
 import com.nuvio.app.features.streams.runCatchingUnlessCancelled
 import com.nuvio.app.features.watched.episodePlaybackId
 import com.nuvio.app.features.watched.releasedEpisodesForSeason
@@ -136,7 +142,9 @@ fun SeasonDownloadDialog(
             },
         )
     }
-    SeasonDownloadDialog(state = state, onDismiss = onDismiss)
+    CompositionLocalProvider(LocalStreamRuntimeMinutes provides meta.runtimeMinutes(season, state.firstEpisode)) {
+        SeasonDownloadDialog(state = state, onDismiss = onDismiss)
+    }
 }
 
 /** Where a download dialog is: picking a source for one episode, or showing what the season download does. */
@@ -426,12 +434,34 @@ private fun SourcePicker(
                     ),
                 )
             } else {
-                StreamList(
-                    streams = streams,
-                    tagOf = { stream ->
-                        coverage?.get(stream)?.takeIf { forWholeSeason && total > 1 }?.let { covered ->
-                            coverageLabel(covered, total)
+                // A season download is best served by a stream that covers the most episodes.
+                val mostCovered = coverage?.takeIf { forWholeSeason }?.let { covered ->
+                    streams.maxOf { covered[it] ?: 0 }
+                }
+                val runtimeMinutes = LocalStreamRuntimeMinutes.current
+                // Off the UI thread, as in the stream list.
+                val recommendation by produceState(
+                    initialValue = StreamRecommendation(streams, emptySet()),
+                    streams,
+                    runtimeMinutes,
+                    mostCovered,
+                ) {
+                    value = withContext(Dispatchers.Default) {
+                        recommendStreams(streams, runtimeMinutes) { stream ->
+                            mostCovered == null || coverage?.get(stream) == mostCovered
                         }
+                    }
+                }
+                val recommendedText = stringResource(Res.string.streams_recommended)
+                StreamList(
+                    streams = recommendation.streams,
+                    tagOf = { stream ->
+                        listOfNotNull(
+                            recommendedText.takeIf { stream in recommendation.recommended },
+                            coverage?.get(stream)?.takeIf { forWholeSeason && total > 1 }?.let { covered ->
+                                coverageLabel(covered, total)
+                            },
+                        ).joinToString(" · ").ifEmpty { null }
                     },
                     onClick = { stream -> if (state.select(stream)) onDone() },
                 )

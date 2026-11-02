@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,6 +24,7 @@ import com.nuvio.app.features.debrid.DirectDebridPlayableResult
 import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
 import com.nuvio.app.features.debrid.toastMessage
 import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.features.details.runtimeMinutes
 import com.nuvio.app.features.p2p.P2pConsentDialog
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.player.PlayerLaunch
@@ -58,6 +60,7 @@ import com.nuvio.app.features.party.matches
 import com.nuvio.app.features.party.partyMediaKey
 import com.nuvio.app.features.streams.LocalSharedStream
 import com.nuvio.app.features.streams.LocalStreamHighlight
+import com.nuvio.app.features.streams.LocalStreamRuntimeMinutes
 import com.nuvio.app.features.streams.SharedStream
 
 private data class PendingP2pStreamOpen(
@@ -786,10 +789,22 @@ internal fun StreamDestination(
             ?.let { SharedStream(label = sharedLabel, stream = it.toStreamItem()) }
     }
 
+    // The stream list judges each stream's compression by it; the details screen has usually loaded the meta.
+    val runtimeMinutes by produceState<Int?>(null, launch.parentMetaId, effectiveVideoId) {
+        val metaType = launch.parentMetaType ?: launch.type
+        val metaId = launch.parentMetaId ?: effectiveVideoId
+        val meta = MetaDetailsRepository.peek(metaType, metaId)
+            ?: runCatching { MetaDetailsRepository.fetch(metaType, metaId) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+        value = meta?.runtimeMinutes(launch.seasonNumber, launch.episodeNumber)
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalStreamHighlight provides streamHighlight,
             LocalSharedStream provides sharedStream,
+            LocalStreamRuntimeMinutes provides runtimeMinutes,
         ) {
             StreamsScreen(
                 showLoadingScreen = showLoadingScreen,
