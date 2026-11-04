@@ -5,34 +5,44 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class StreamRecommendationTest {
-    // At 50 minutes, a 1080p H.264 encode looks good from 2.1 GB and breaks up below 1.4 GB; HEVC needs 1.6x less.
+    // At 50 minutes, a 1080p H.264 encode breaks up below 0.6 GB and is about a remux above 7 GB; HEVC needs 1.6x less.
     private val runtimeMinutes = 50
 
     private val popularH264 = torrent("Movie.2024.1080p.WEB-DL.H.264-AAA", seeders = 400, gigabytes = 3.0)
     private val popularHevc = torrent("Movie.2024.1080p.WEB-DL.x265-BBB", seeders = 250, gigabytes = 1.6)
-    private val leanHevc = torrent("Movie.2024.1080p.WEB-DL.x265-CCC", seeders = 300, gigabytes = 1.0)
+    private val smallHevc = torrent("Movie.2024.1080p.WEB-DL.x265-CCC", seeders = 300, gigabytes = 1.0)
     private val thinHevc = torrent("Movie.2024.1080p.WEB-DL.x265-DDD", seeders = 40, gigabytes = 1.4)
     private val starved = torrent("Movie.2024.1080p.WEB-DL.x264-EEE", seeders = 1000, gigabytes = 0.5)
 
     @Test
-    fun recommendsTheSmallestWellSeededEncodeWithAHealthyBitrate() {
-        val streams = listOf(starved, popularH264, leanHevc, thinHevc, popularHevc)
+    fun recommendsTheSmallestWellSeededEncodeThatIsNotStarved() {
+        val streams = listOf(starved, popularH264, smallHevc, thinHevc, popularHevc)
 
         val recommendation = recommendStreams(streams, runtimeMinutes)
 
-        assertEquals(setOf(popularHevc), recommendation.recommended)
-        assertEquals(listOf(popularHevc, starved, popularH264, leanHevc, thinHevc), recommendation.streams)
+        assertEquals(setOf(smallHevc), recommendation.recommended)
+        assertEquals(listOf(smallHevc, starved, popularH264, thinHevc, popularHevc), recommendation.streams)
+    }
+
+    @Test
+    fun aLeanReEncodeWithAFarBiggerSwarmBeatsABiggerWebDl() {
+        val webDl = torrent("Show.S01E01.1080p.AMZN.WEB-DL.DDP5.1.H265-NNN", seeders = 96, gigabytes = 1.67)
+        val reEncode = torrent("Show.S01E01.1080p.WEBRip.10bit.x265-OOO", seeders = 647, gigabytes = 0.48)
+
+        val recommendation = recommendStreams(listOf(webDl, reEncode), runtimeMinutes = 45)
+
+        assertEquals(setOf(reEncode), recommendation.recommended)
     }
 
     @Test
     fun aResolutionWhoseTorrentsHaveFarFewerSeedersThanTheListGetsNoRecommendation() {
         val thin4k = torrent("Movie.2024.2160p.WEB-DL.x265-FFF", seeders = 10, gigabytes = 5.0)
 
-        val streams = listOf(thin4k, starved, popularH264, leanHevc, popularHevc)
+        val streams = listOf(thin4k, starved, popularH264, smallHevc, popularHevc)
 
         val recommendation = recommendStreams(streams, runtimeMinutes)
 
-        assertEquals(setOf(popularHevc), recommendation.recommended)
+        assertEquals(setOf(smallHevc), recommendation.recommended)
     }
 
     @Test

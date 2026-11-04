@@ -20,11 +20,11 @@ internal data class StreamRecommendation(
 
 /**
  * Recommends, per resolution, one stream of a list whose streams state their seeders, as torrent lists do. Torrents
- * with far fewer seeders than the list's usual ones are left out; of the rest, the encodes with the healthiest
- * bitrate for their resolution count, and of those, the smallest one about as well seeded as the best. The audio and
- * subtitles are left to the swarm: names rarely tell them, and a well-seeded release usually has the expected ones.
- * Only streams [among] accepts can be recommended. Nothing is recommended without [runtimeMinutes], nor for a
- * resolution where no stream qualifies.
+ * with far fewer seeders than the list's usual ones are left out, and so are encodes too starved for their resolution;
+ * of the rest, the smallest one about as well seeded as the best, a remux-sized one only when nothing else is left.
+ * The audio and subtitles are left to the swarm: names rarely tell them, and a well-seeded release usually has the
+ * expected ones. Only streams [among] accepts can be recommended. Nothing is recommended without [runtimeMinutes],
+ * nor for a resolution where no stream qualifies.
  */
 internal fun recommendStreams(
     streams: List<StreamItem>,
@@ -75,18 +75,14 @@ private fun upperQuartile(sorted: List<Int>): Double {
     return low + (high - low) * (position - floor(position))
 }
 
-/** The healthiest band first; within it, of the streams with at least half the best one's seeders, the smallest. */
+/** The smallest stream with at least half the best one's seeders, bloated ones only when no other is left. */
 private fun pick(candidates: List<Candidate>): Candidate {
-    val band = candidates.minOf { it.band }
-    val inBand = candidates.filter { it.band == band }
-    val mostSeeders = inBand.maxOf { it.seeders }
-    return inBand
+    val preferred = candidates.filterNot { it.bloated }.ifEmpty { candidates }
+    val mostSeeders = preferred.maxOf { it.seeders }
+    return preferred
         .filter { it.seeders * 2 >= mostSeeders }
         .minWith(compareBy<Candidate> { it.size }.thenByDescending { it.seeders })
 }
-
-/** How a stream's bitrate suits its resolution, the preferred first. */
-private enum class Band { Comfortable, Lean, Bloated }
 
 /** A stream that can be recommended: it states its seeders and size, and is a sound encode of a known resolution. */
 private class Candidate(
@@ -94,32 +90,29 @@ private class Candidate(
     val resolution: DebridStreamResolution,
     val seeders: Int,
     val size: Long,
-    val band: Band,
+    val bloated: Boolean,
 ) {
     companion object {
         fun of(stream: StreamItem, facts: DebridStreamFacts, runtimeMinutes: Int): Candidate? {
             val seeders = stream.statedSeeders() ?: return null
             val size = facts.size ?: stream.statedSize() ?: return null
-            val (starved, comfortable, bloated) = bitrateLimits[facts.resolution] ?: return null
+            val (starved, remux) = bitrateLimits[facts.resolution] ?: return null
             if (stream.names().any { junkRegex.containsMatchIn(it) }) return null
             val megabitsPerSecond = size * 8.0 / (runtimeMinutes * 60) / 1_000_000
             val h264Equivalent = megabitsPerSecond * (codecGain[facts.encode] ?: 1.0)
-            val band = when {
-                h264Equivalent < starved -> return null
-                h264Equivalent < comfortable -> Band.Lean
-                h264Equivalent > bloated -> Band.Bloated
-                else -> Band.Comfortable
-            }
-            return Candidate(stream, facts.resolution, seeders, size, band)
+            if (h264Equivalent < starved) return null
+            return Candidate(stream, facts.resolution, seeders, size, bloated = h264Equivalent > remux)
         }
 
-        // H.264-equivalent Mbit/s: below the first the picture breaks up, from the second an encode looks good, above
-        // the third it is about a remux. 2160p and 1080p from 1325 real streams (2026-10-31), the others in between.
+        // H.264-equivalent Mbit/s: below the first the picture breaks up, above the second it is about a remux. The
+        // 1080p floor sits a fifth under a 10-bit x265 re-encode (2.1 by its size and runtime) that scored VMAF 93,
+        // lowest frame 87, against its WEB-DL source (2026-11-04); the remux limits for 2160p and 1080p are from 1325
+        // real streams (2026-10-31); the other resolutions are scaled from those.
         private val bitrateLimits = mapOf(
-            DebridStreamResolution.P2160 to Triple(12.0, 18.0, 60.0),
-            DebridStreamResolution.P1440 to Triple(8.0, 12.0, 40.0),
-            DebridStreamResolution.P1080 to Triple(4.0, 6.0, 20.0),
-            DebridStreamResolution.P720 to Triple(2.0, 3.0, 10.0),
+            DebridStreamResolution.P2160 to Pair(4.8, 60.0),
+            DebridStreamResolution.P1440 to Pair(3.2, 40.0),
+            DebridStreamResolution.P1080 to Pair(1.6, 20.0),
+            DebridStreamResolution.P720 to Pair(0.8, 10.0),
         )
 
         // How much more picture a codec gets from each bit than H.264.
