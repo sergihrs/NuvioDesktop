@@ -190,12 +190,14 @@ internal class RankedStream private constructor(
         // H.264-equivalent Mbit/s: below the first the picture breaks up, above the second it is about a remux. The
         // 1080p floor sits a fifth under a 10-bit x265 re-encode (2.1 by its size and runtime) that scored VMAF 93,
         // lowest frame 87, against its WEB-DL source (2026-11-04); the remux limits for 2160p and 1080p are from 1325
-        // real streams (2026-10-31); the other resolutions are scaled from those.
+        // real streams (2026-10-31); the other resolutions are scaled from those. A stream of no stated resolution can't
+        // be judged either way: it ranks below all others, as the last resort of titles with nothing better.
         private val bitrateLimits = mapOf(
             DebridStreamResolution.P2160 to Pair(4.8, 60.0),
             DebridStreamResolution.P1440 to Pair(3.2, 40.0),
             DebridStreamResolution.P1080 to Pair(1.6, 20.0),
             DebridStreamResolution.P720 to Pair(0.8, 10.0),
+            DebridStreamResolution.UNKNOWN to Pair(0.0, Double.MAX_VALUE),
         )
 
         // How much more picture a codec gets from each bit than H.264.
