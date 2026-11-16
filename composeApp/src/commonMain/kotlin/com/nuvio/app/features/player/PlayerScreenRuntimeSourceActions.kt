@@ -483,6 +483,9 @@ internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
             ))
     if (!isCurrentRequest()) return
     nextEpisodeAutoPlayAutomatic = automatic
+    playerMetaVideos.firstOrNull { it.id == nextVideoId }
+        ?.takeIf { episode -> playPreparedNextEpisode(episode, automatic) }
+        ?.let { return }
 
     scope.launchPlayerNextEpisodeAutoPlay(
         previousJob = nextEpisodeAutoPlayJob,

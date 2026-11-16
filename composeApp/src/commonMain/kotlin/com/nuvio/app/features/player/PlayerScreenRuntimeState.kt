@@ -279,6 +279,10 @@ internal class PlayerScreenRuntime(
     var nextEpisodeAutoPlayAutomatic by mutableStateOf(false)
     var nextEpisodePreloadJob by mutableStateOf<Job?>(null)
     var nextEpisodePreloadTriggered by mutableStateOf(false)
+    // The playback whose next episode is being, or was, prepared; the link it found.
+    var nextEpisodePreparedFor: PlaybackKey? = null
+    var nextEpisodePreparationJob: Job? = null
+    var preparedNextEpisode: PreparedNextEpisode? = null
     var pendingP2pSwitch by mutableStateOf<PendingPlayerP2pSwitch?>(null)
     var credentialRefreshJob by mutableStateOf<Job?>(null)
     var credentialRefreshAttemptedSourceUrl by mutableStateOf<String?>(null)
