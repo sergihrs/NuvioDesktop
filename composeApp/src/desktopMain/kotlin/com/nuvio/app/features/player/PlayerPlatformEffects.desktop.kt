@@ -72,6 +72,13 @@ actual fun togglePlayerPictureInPicture() {
 @Composable
 internal actual fun rememberPlatformPlayerGestureController(): PlayerGestureController? = null
 
+/**
+ * What systemd-inhibit runs while it holds the lock: it waits on its stdin, a pipe from this process, so it ends
+ * when Nuvio does, even when Nuvio is killed or crashes and never gets to release it (as caffeinate's -w does on
+ * macOS). A `sleep infinity` there outlived every such exit and kept the computer from sleeping.
+ */
+internal val InhibitHolderCommand = arrayOf("cat")
+
 private class DesktopKeepAwakeController : AutoCloseable {
     private var caffeinateProcess: Process? = null
     private var windowsDisplaySleepInhibited = false
@@ -208,8 +215,7 @@ private class DesktopKeepAwakeController : AutoCloseable {
                 "--who=Nuvio",
                 "--why=Media playback",
                 "--mode=block",
-                "sleep",
-                "infinity",
+                *InhibitHolderCommand,
             ).start()
         }.getOrNull()
         return linuxInhibitProcess?.isAlive == true
