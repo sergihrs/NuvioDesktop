@@ -231,7 +231,8 @@ internal sealed interface FinderOutcome {
  *
  * With no link passing, the fastest one that sent anything buffers alone, reported to [onBuffering] every second,
  * until it holds what it needs for no stall at its own rate (or [prebufferSeconds], whichever is more) or [playNow]
- * says so; when that would take longer than [MaxBufferSeconds], nothing plays.
+ * says so; when that would take longer than [MaxBufferSeconds], or it sends nothing for [SilentBufferSeconds],
+ * nothing plays.
  */
 internal suspend fun findBestLink(
     rungs: List<List<LinkProbeTarget>>,
@@ -283,14 +284,19 @@ internal suspend fun findBestLink(
     var kept: LinkReading? = null
     var tooSlow = false
     var seconds = 0
+    var sendingSince: Int? = null
     probe(listOf(target), 0, prebufferSeconds, {}) { readings ->
         Keep(readings.first().also { kept = it }, park = prebufferSeconds > 0) { held, rate ->
             seconds++
+            if (held > 0 && sendingSince == null) sendingSince = seconds
             val needed = maxOf(target.noStallBytes(rate), target.videoBytes(prebufferSeconds))
             val progress = BufferProgress(target, held, needed, rate)
             onBuffering(progress)
-            // Its rate settles once its engine is in the swarm: the first window doesn't count.
-            tooSlow = seconds * 1000L >= ProbeWindowMs && (progress.etaSeconds ?: Int.MAX_VALUE) > MaxBufferSeconds
+            // Its engine joins the swarm afresh, which took over 10 s on a busy evening; its rate settles over its
+            // first window of sending.
+            tooSlow = sendingSince?.let { since ->
+                (seconds - since) * 1000L >= ProbeWindowMs && (progress.etaSeconds ?: Int.MAX_VALUE) > MaxBufferSeconds
+            } ?: (seconds >= SilentBufferSeconds)
             held < needed && !tooSlow && !playNow()
         }
     }
@@ -374,6 +380,9 @@ private const val BufferRateMargin = 0.8
 
 // Longer than this, the user would rather pick a link or wait for another time.
 internal const val MaxBufferSeconds = 10 * 60
+
+// A buffering link that sent nothing for this long is given up.
+internal const val SilentBufferSeconds = 30
 
 private const val RaceSize = 3
 private const val FallbackRaceSize = 2

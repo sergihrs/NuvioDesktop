@@ -205,11 +205,31 @@ class BestLinkFinderTest {
     }
 
     @Test
-    fun bufferingThatWouldTakeOverTenMinutesStopsAfterItsFirstWindow() = runTest {
+    fun bufferingThatWouldTakeOverTenMinutesStopsAfterItsFirstWindowOfSending() = runTest {
         val probe = FakeProbe(soloBitsPerSecond = 0.05 * 8_000_000) { slow(it, 0.6) }
 
         assertEquals(FinderOutcome.TooSlow, findBestLink(listOf(listOf(short)), memory(), null, {}, probe = probe::probe))
-        assertEquals(10, probe.readOnCalls)
+        // Its first byte came on the second ask; ten seconds of sending later it is judged.
+        assertEquals(12, probe.readOnCalls)
+    }
+
+    @Test
+    fun aBufferingLinkGetsItsFirstWindowCountedFromItsFirstByte() = runTest {
+        // Silent for 20 s while its engine joins, then 0.9 of the bitrate: it buffers to the end.
+        val probe = FakeProbe(soloBitsPerSecond = 0.9 * 8_000_000, silentSeconds = 20) { slow(it, 0.6) }
+
+        val outcome = findBestLink(listOf(listOf(short)), memory(), null, {}, probe = probe::probe)
+
+        assertIs<FinderOutcome.Found>(outcome)
+        assertTrue(outcome.buffered)
+    }
+
+    @Test
+    fun aBufferingLinkSilentForHalfAMinuteIsTooSlow() = runTest {
+        val probe = FakeProbe(soloBitsPerSecond = 0.9 * 8_000_000, silentSeconds = 60) { slow(it, 0.6) }
+
+        assertEquals(FinderOutcome.TooSlow, findBestLink(listOf(listOf(short)), memory(), null, {}, probe = probe::probe))
+        assertEquals(SilentBufferSeconds, probe.readOnCalls)
     }
 
     @Test
@@ -296,6 +316,21 @@ class BestLinkFinderTest {
     }
 
     @Test
+    fun withNothingAbove720pThe720pAndUnknownQualityLinksRaceAsTheLastRungs() = runTest {
+        val hd = torrent("Show.S01E01.720p.HDTV.x264-AAA", seeders = 40, gigabytes = 0.7)
+        val unknown = torrent("Show.S01E01.HDTV.x264-BBB", seeders = 30, gigabytes = 0.4)
+
+        val rungs = bestLinkRungs(listOf(unknown, hd), runtimeMinutes = 42, expected = null, memory = memory())
+
+        assertEquals(listOf(DebridStreamResolution.P720, DebridStreamResolution.UNKNOWN), rungs.map { it.single().resolution })
+        val probe = FakeProbe { if (it.resolution == DebridStreamResolution.P720) passing(it) else slow(it, 0.5) }
+        val outcome = findBestLink(rungs, memory(), null, {}, probe = probe::probe)
+        assertIs<FinderOutcome.Found>(outcome)
+        assertEquals(hd, outcome.reading.target.stream)
+        assertEquals(listOf(listOf(rungs[0][0], rungs[1][0])), probe.probed)
+    }
+
+    @Test
     fun aTorrentKnownToHaveBigPiecesRanksAfterTheOtherWellSeededOnes() {
         val small = torrent("Movie.2024.1080p.WEB-DL.x265-AAA", seeders = 300, gigabytes = 1.0)
         val bigger = torrent("Movie.2024.1080p.WEB-DL.x265-BBB", seeders = 250, gigabytes = 1.6)
@@ -321,6 +356,8 @@ class BestLinkFinderTest {
     // Plays each race back with [reading]; a kept link reads on at [soloBitsPerSecond], asked before every second.
     private class FakeProbe(
         private val soloBitsPerSecond: Double = 0.0,
+        // Seconds the kept link sends nothing at first, as an engine joining a swarm.
+        private val silentSeconds: Int = 0,
         private val reading: (LinkProbeTarget) -> LinkReading,
     ) {
         val probed = mutableListOf<List<LinkProbeTarget>>()
@@ -340,11 +377,13 @@ class BestLinkFinderTest {
             onReadings(readings)
             keep(readings)?.let { chosen ->
                 kept += chosen
-                var held = chosen.reading.heldBytes
+                // A link kept to buffer alone joins its swarm afresh.
+                var held = if (windowMs == 0L) 0L else chosen.reading.heldBytes
                 while (true) {
                     readOnCalls++
-                    if (!chosen.readOn(held, soloBitsPerSecond)) break
-                    held += (soloBitsPerSecond / 8).toLong()
+                    val silent = readOnCalls <= silentSeconds
+                    if (!chosen.readOn(held, if (silent) 0.0 else soloBitsPerSecond)) break
+                    if (!silent) held += (soloBitsPerSecond / 8).toLong()
                 }
                 lastHeld = held
             }
@@ -399,7 +438,8 @@ class BestLinkFinderTest {
     )
 
     private fun torrent(release: String, seeders: Int, gigabytes: Double): StreamItem = StreamItem(
-        name = "Torrentio\n${if ("2160p" in release) "4k" else "1080p"}",
+        name = "Torrentio\n" + listOf("2160p" to "4k", "1080p" to "1080p", "720p" to "720p")
+            .firstOrNull { (tag, _) -> tag in release }?.second.orEmpty(),
         title = "$release\n👤 $seeders 💾 $gigabytes GB ⚙️ Tracker",
         infoHash = release.hashCode().toUInt().toString(16).padStart(40, '0'),
         addonName = "Torrentio",
