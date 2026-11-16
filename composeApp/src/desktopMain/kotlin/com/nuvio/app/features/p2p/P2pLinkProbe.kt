@@ -28,14 +28,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-private const val PROBE_WINDOW_MS = 15_000L
+private const val PROBE_WINDOW_MS = 20_000L
 private const val SAMPLE_INTERVAL_MS = 1_000L
 
 /**
  * Probes torrents side by side, each on an engine of its own (an engine reports its peers for all its torrents
  * together), with upload disabled. Each probe reads its file from the start through the engine's loopback URL, as
- * playback does, so the engine fetches the head pieces first. A probe ends at [PROBE_WINDOW_MS] or once it has read
- * its budget, after which a faster swarm would score no better; ending it also frees the line for the others.
+ * playback does, so the engine fetches the head pieces first. All probes end as soon as one link is proven; else a
+ * probe ends at [PROBE_WINDOW_MS] or once it has read its budget, after which a faster swarm would score no better;
+ * ending it also frees the line for the others.
  */
 internal object P2pLinkProbe {
     private val log = Logger.withTag("P2pLinkProbe")
@@ -59,7 +60,13 @@ internal object P2pLinkProbe {
                     delay(SAMPLE_INTERVAL_MS)
                     val elapsedMs = nowMs() - startedAtMs
                     probes.forEach { it.sample(elapsedMs) }
-                    onReadings(probes.map { it.reading(finished = false) })
+                    val readings = probes.map { it.reading(finished = false) }
+                    onReadings(readings)
+                    if (readings.any(LinkReading::proven)) {
+                        // The readers end once their engine goes.
+                        runs.forEach(Job::cancel)
+                        probes.forEach { it.shutdown() }
+                    }
                 }
             }
             val readings = probes.map { it.reading(finished = true) }

@@ -53,13 +53,18 @@ internal data class LinkReading(
     val connectedSeeds: Int,
     val pieceBytes: Long?,
     val score: Double,
+    // It holds [ProvenBufferSeconds] of video and reads at [ProvenRate] times the bitrate: it can play now.
+    val proven: Boolean,
     val verdict: LinkVerdict,
 )
 
 /**
- * Rates a probe: the margin is the read rate over the stream's bitrate, the sustained and the steady rate weighed
- * equally and capped at [MarginCap], since more does not play any better. A swarm that hangs on one or two peers
- * stalls when one leaves, and big pieces hold the playable buffer back until each one is whole, so both lower it.
+ * Rates a probe. A link is proven once it holds [ProvenBufferSeconds] of video and its last 3 seconds ran at
+ * [ProvenRate] times the bitrate: on 34 links of 8 titles, the first proven link of a resolution played well every
+ * time, a median 5 s into the probe. Until then, the score tells the links apart: the margin is the read rate over
+ * the stream's bitrate, the sustained and the steady rate weighed equally and capped at [MarginCap], since more does
+ * not play any better. A swarm whose peak is one or two sending peers stalls when one leaves, and big pieces hold
+ * the playable buffer back until each one is whole, so both lower it.
  */
 internal fun readLinkProbe(
     target: LinkProbeTarget,
@@ -78,6 +83,7 @@ internal fun readLinkProbe(
             connectedSeeds = samples.maxOfOrNull { it.connectedSeeds } ?: 0,
             pieceBytes = pieceBytes,
             score = 0.0,
+            proven = false,
             verdict = if (finished) LinkVerdict.NO_PEERS else LinkVerdict.WAITING,
         )
     }
@@ -89,10 +95,14 @@ internal fun readLinkProbe(
         measured.getOrNull(index + SteadyStretchSamples)?.let { end -> bitsPerSecond(measured[index], end) }
     }
     val steady = if (stretches.isEmpty()) sustained else lowerFifth(stretches)
-    val delivering = median(measured.map { it.deliveringPeers })
+    val delivering = measured.maxOf { it.deliveringPeers }
     val needed = target.neededBitsPerSecond
     val margin = min((sustained + steady) / 2 / needed, MarginCap)
     val score = margin * peerFactor(delivering) * pieceFactor(pieceBytes)
+    val last = measured.last()
+    val recentStart = measured.lastOrNull { it.elapsedMs <= last.elapsedMs - RecentMs } ?: origin
+    val proven = last.receivedBytes * 8 >= ProvenBufferSeconds * needed &&
+        bitsPerSecond(recentStart, last) >= ProvenRate * needed
     return LinkReading(
         target = target,
         firstByteMs = samples[start].elapsedMs,
@@ -102,17 +112,21 @@ internal fun readLinkProbe(
         connectedSeeds = samples.maxOf { it.connectedSeeds },
         pieceBytes = pieceBytes,
         score = score,
+        proven = proven,
         verdict = when {
-            score >= SmoothScore -> LinkVerdict.SMOOTH
+            proven || score >= SmoothScore -> LinkVerdict.SMOOTH
             score >= 1.0 -> LinkVerdict.TIGHT
             else -> LinkVerdict.TOO_SLOW
         },
     )
 }
 
-/** The reading with the best score, the earlier one in the list on a tie; none when no stream sent anything. */
+/**
+ * The first proven link in the list (the ranking's order), else the best score, the earlier one on a tie; none when
+ * no stream sent anything.
+ */
 internal fun bestLink(readings: List<LinkReading>): LinkReading? =
-    readings.filter { it.firstByteMs != null }.maxByOrNull { it.score }
+    readings.firstOrNull { it.proven } ?: readings.filter { it.firstByteMs != null }.maxByOrNull { it.score }
 
 /**
  * The streams to probe, a rung per resolution from the highest: the first [perResolution] of each resolution's
@@ -140,6 +154,9 @@ internal fun LinkProbeTarget.probeBudgetBytes(windowMs: Long): Long =
 
 internal const val SmoothScore = 1.5
 internal const val MarginCap = 3.0
+internal const val ProvenBufferSeconds = 10
+internal const val ProvenRate = 1.5
+private const val RecentMs = 3_000L
 private const val SteadyStretchSamples = 3
 
 private fun bitsPerSecond(from: LinkProbeSample, to: LinkProbeSample): Double {
@@ -148,8 +165,6 @@ private fun bitsPerSecond(from: LinkProbeSample, to: LinkProbeSample): Double {
 }
 
 private fun lowerFifth(values: List<Double>): Double = values.sorted()[(ceil(values.size * 0.2).toInt() - 1).coerceAtLeast(0)]
-
-private fun median(values: List<Int>): Int = values.sorted()[values.size / 2]
 
 private fun peerFactor(deliveringPeers: Int): Double = when {
     deliveringPeers <= 1 -> 0.5

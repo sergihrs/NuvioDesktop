@@ -83,6 +83,17 @@ class BestLinkFinderTest {
     }
 
     @Test
+    fun aLinkThatHoldsTenSecondsAndKeepsUpIsProvenAndBeatsAHigherScoreNotYetProven() {
+        val proven = readLinkProbe(target, samples(1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6), null, finished = false)
+        val fastButShort = readLinkProbe(target, samples(3.0, 3.0, 3.0), null, finished = false)
+
+        assertTrue(proven.proven)
+        assertEquals(LinkVerdict.SMOOTH, proven.verdict)
+        assertTrue(!fastButShort.proven && fastButShort.score > proven.score)
+        assertEquals(proven, bestLink(listOf(fastButShort, proven)))
+    }
+
+    @Test
     fun rungsGoFromTheHighestResolutionAndKeepTheRankingsOrder() {
         val streams = listOf(
             torrent("Movie.2024.1080p.WEB-DL.x265-AAA", seeders = 300, gigabytes = 1.0),
