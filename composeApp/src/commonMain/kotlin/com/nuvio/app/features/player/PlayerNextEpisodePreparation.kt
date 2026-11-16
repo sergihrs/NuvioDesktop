@@ -22,6 +22,7 @@ import com.nuvio.app.features.streams.FilenameEpisodeMatcher
 import com.nuvio.app.features.streams.FinderOutcome
 import com.nuvio.app.features.streams.LinkBuffering
 import com.nuvio.app.features.streams.LinkPreparing
+import com.nuvio.app.features.streams.linkWaitStatus
 import com.nuvio.app.features.streams.LinkProbe
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.bestLinkRungs
@@ -135,18 +136,22 @@ private suspend fun PlayerScreenRuntime.prepare(episode: MetaVideo, currentHash:
 }
 
 /**
- * Plays the prepared next episode, or waits for it while it is still being found or buffered; false when nothing is
- * being prepared for [episode].
+ * Plays the prepared next episode, or waits for it while it is still being found or buffered; pressed again while
+ * it buffers, it plays now. False when nothing is being prepared for [episode].
  */
 internal fun PlayerScreenRuntime.playOrAwaitPreparedNextEpisode(episode: MetaVideo, automatic: Boolean): Boolean {
     if (nextEpisodePreparing == episode.id) {
+        if (!automatic && showNextEpisodeBuffering && nextEpisodeBuffering?.videoId == episode.id) nextEpisodePlayNow = true
         showNextEpisodeBuffering = true
         return true
     }
     return playPreparedNextEpisode(episode, automatic)
 }
 
-/** Over the player while the next episode's link is found or buffers, once "Next episode" came. */
+/**
+ * Over the player while the next episode's link is found or buffers, once "Next episode" came. The desktop player's
+ * own controls cover the video instead: its next-episode card shows [nextEpisodeWaitStatus].
+ */
 @Composable
 internal fun PlayerScreenRuntime.NextEpisodeBufferingOverlay() {
     val videoId = nextEpisodePreparing?.takeIf { showNextEpisodeBuffering } ?: return
@@ -200,6 +205,13 @@ private fun StreamItem.namesEpisode(key: EpisodeKey): Boolean =
     behaviorHints.filename?.let(FilenameEpisodeMatcher::extractSeasonEpisode)?.let { (season, episode) ->
         season == key.season && episode == key.episode
     } == true
+
+/** What the awaited next episode's link is doing, for the desktop player's next-episode card; null when none is. */
+@Composable
+internal fun PlayerScreenRuntime.nextEpisodeWaitStatus(): String? {
+    val videoId = nextEpisodePreparing?.takeIf { showNextEpisodeBuffering } ?: return null
+    return linkWaitStatus(nextEpisodeBuffering?.takeIf { it.videoId == videoId }?.progress)
+}
 
 private val log = Logger.withTag("NextEpisodeLink")
 

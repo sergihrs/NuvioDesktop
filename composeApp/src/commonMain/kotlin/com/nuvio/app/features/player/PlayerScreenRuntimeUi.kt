@@ -244,11 +244,14 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
         initialLoadCompleted && !pausedOverlayVisible && !skipIntervalDismissed
     }
     val nativeSkipAction = nativeSkipInterval?.internalSkipAction(skipIntervals, playbackSnapshot.durationMs)
+    val nextEpisodeWaitStatus = nextEpisodeWaitStatus()
     val nextEpisodeForControls = nextEpisodeInfo.takeIf { 
-        isSeries && (showNextEpisodeCard || nextEpisodeAutoPlaySearching || nextEpisodeAutoPlayCountdown != null) 
+        isSeries && (showNextEpisodeCard || nextEpisodeAutoPlaySearching || nextEpisodeAutoPlayCountdown != null ||
+            nextEpisodeWaitStatus != null)
     }
     val nextEpisodeStatus = when {
         nextEpisodeForControls == null -> ""
+        nextEpisodeWaitStatus != null -> nextEpisodeWaitStatus
         !nextEpisodeForControls.hasAired && !nextEpisodeForControls.unairedMessage.isNullOrBlank() ->
             nextEpisodeForControls.unairedMessage.orEmpty()
         nextEpisodeAutoPlaySearching -> stringResource(Res.string.player_next_episode_finding_source)
@@ -507,7 +510,9 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
         nextEpisodeThumbnail = nextEpisodeForControls?.thumbnail.orEmpty(),
         nextEpisodeThumbnailBlurred = metaScreenSettingsUiState.blurUnwatchedEpisodes && nextEpisodeInfo?.isWatched == false,
         nextEpisodeStatus = nextEpisodeStatus,
-        nextEpisodeActionLabel = if (nextEpisodeForControls?.hasAired == true) {
+        nextEpisodeActionLabel = if (nextEpisodeWaitStatus != null && nextEpisodeBuffering != null) {
+            stringResource(Res.string.streams_best_link_play_now)
+        } else if (nextEpisodeForControls?.hasAired == true) {
             stringResource(Res.string.detail_btn_play)
         } else {
             stringResource(Res.string.player_next_episode_unaired)
@@ -693,8 +698,8 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
         Box(modifier = panelModifier) {
             RenderPlayerModals(displayedPositionMs = displayedPositionMs)
         }
-        NextEpisodeBufferingOverlay()
         if (!isDesktop) {
+            NextEpisodeBufferingOverlay()
             RenderParty(runtime = runtime)
         }
     }

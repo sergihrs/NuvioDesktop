@@ -220,7 +220,7 @@ internal fun LinkBuffering(progress: BufferProgress, onPlayNow: () -> Unit, onCh
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        val share = if (progress.neededBytes > 0) (progress.heldBytes.toDouble() / progress.neededBytes).coerceIn(0.0, 1.0) else 1.0
+        val share = progress.share()
         Box(
             modifier = Modifier
                 .widthIn(max = 480.dp)
@@ -231,26 +231,40 @@ internal fun LinkBuffering(progress: BufferProgress, onPlayNow: () -> Unit, onCh
         ) {
             Box(Modifier.fillMaxWidth(share.toFloat()).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
         }
-        Text(
-            text = stringResource(
-                Res.string.streams_best_link_buffered,
-                progress.heldBytes.megabytes(),
-                progress.neededBytes.megabytes(),
-                (share * 100).toInt(),
-                progress.bitsPerSecond.megabits(),
-            ),
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White,
-        )
-        progress.etaSeconds?.let { eta ->
-            Note(stringResource(Res.string.streams_best_link_eta, "${eta / 60}:${(eta % 60).toString().padStart(2, '0')}"))
-        }
+        Text(text = bufferedText(progress), style = MaterialTheme.typography.bodyMedium, color = Color.White)
+        etaText(progress)?.let { Note(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = onPlayNow) { Text(stringResource(Res.string.streams_best_link_play_now)) }
             OutlinedButton(onClick = onChoose) { Text(stringResource(Res.string.streams_best_link_choose)) }
         }
     }
 }
+
+private fun BufferProgress.share(): Double =
+    if (neededBytes > 0) (heldBytes.toDouble() / neededBytes).coerceIn(0.0, 1.0) else 1.0
+
+@Composable
+private fun bufferedText(progress: BufferProgress): String = stringResource(
+    Res.string.streams_best_link_buffered,
+    progress.heldBytes.megabytes(),
+    progress.neededBytes.megabytes(),
+    (progress.share() * 100).toInt(),
+    progress.bitsPerSecond.megabits(),
+)
+
+@Composable
+private fun etaText(progress: BufferProgress): String? = progress.etaSeconds?.let { eta ->
+    stringResource(Res.string.streams_best_link_eta, "${eta / 60}:${(eta % 60).toString().padStart(2, '0')}")
+}
+
+/** One line for a player whose own controls show the next episode: what its link is doing while it is awaited. */
+@Composable
+internal fun linkWaitStatus(progress: BufferProgress?): String =
+    if (progress == null) {
+        stringResource(Res.string.streams_best_link_preparing)
+    } else {
+        listOfNotNull(bufferedText(progress), etaText(progress)).joinToString(" · ")
+    }
 
 /** The next episode's link is still being raced; it plays once found. */
 @Composable
