@@ -250,7 +250,7 @@ internal fun BestLinkFinderRanked(
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-        readings.sortedByDescending { it.score }.forEach { reading ->
+        readings.sortedWith(compareByDescending<LinkReading> { it === best }.thenByDescending { it.score }).forEach { reading ->
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
