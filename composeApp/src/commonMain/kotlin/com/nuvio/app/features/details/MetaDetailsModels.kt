@@ -29,6 +29,8 @@ data class MetaDetails(
     val country: String? = null,
     val awards: String? = null,
     val language: String? = null,
+    // The title in the original language, as TMDB gives it.
+    val originalTitle: String? = null,
     val website: String? = null,
     val hasScheduledVideos: Boolean = false,
     val defaultVideoId: String? = null,

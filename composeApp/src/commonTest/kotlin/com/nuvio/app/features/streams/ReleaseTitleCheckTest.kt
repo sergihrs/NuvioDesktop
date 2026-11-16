@@ -13,16 +13,52 @@ class ReleaseTitleCheckTest {
     }
 
     @Test
-    fun anotherScriptAnAliasTheListNamesAndAnUntitledFileAreNoDoubt() {
+    fun anotherScriptAndAnUntitledFileAreNoDoubt() {
         val cyrillic = stream("Бумажный дом [S03] (2019) WEB-DL 1080p", "Бумажный.дом.S03E02.mkv")
-        val alias = stream("Бумажный дом / Money Heist / La Casa de Papel [S01-05] WEB-DL 1080p", "La.Casa.de.Papel.S03E02.mkv")
-        val aliasOnly = stream("La.casa.de.papel.S03.1080p.NF.WEB-DL-CCC", "La.casa.de.papel.S03E02.mkv")
         val untitled = stream("Money.Heist.S03.1080p.WEB-DL-DDD", "S03E02 Aikido.mkv")
 
+        assertEquals(listOf(false, false), doubts(ExpectedRelease("Money Heist", season = 3, episode = 2), cyrillic, untitled))
+    }
+
+    @Test
+    fun aLocalTitleMatchesOnlyAsTheOriginalOne() {
+        val original = stream("La.casa.de.papel.S03.1080p.NF.WEB-DL-CCC", "La.casa.de.papel.S03E02.mkv")
+        val italian = stream("La.Casa.Di.Carta.S03.1080p.NF.WEB-DL-DDD", "La.casa.di.carta.S03E02.mkv")
+        val moneyHeist = ExpectedRelease("Money Heist", originalTitle = "La casa de papel", season = 3, episode = 2)
+
+        assertEquals(listOf(false, true), doubts(moneyHeist, original, italian))
         assertEquals(
-            listOf(false, false, false, false),
-            doubts(ExpectedRelease("Money Heist", season = 3, episode = 2), cyrillic, alias, aliasOnly, untitled),
+            listOf(false),
+            doubts(ExpectedRelease("Pan's Labyrinth", originalTitle = "El laberinto del fauno", year = 2006), stream("El.Laberinto.del.Fauno.2006.1080p.BluRay")),
         )
+        // Dubbed releases of English-language works stay doubtful.
+        assertEquals(
+            listOf(true),
+            doubts(ExpectedRelease("Sinners", originalTitle = "Sinners", year = 2025), stream("Pecadores.2025.1080p.WEB-DL.DUAL")),
+        )
+        assertEquals(
+            listOf(true),
+            doubts(ExpectedRelease("Interstellar", originalTitle = "Interstellar", year = 2014), stream("Interestelar.2014.1080p.Dublado")),
+        )
+        assertEquals(
+            listOf(true),
+            doubts(
+                ExpectedRelease("Game of Thrones", originalTitle = "Game of Thrones", season = 6, episode = 9),
+                stream("Juego de tronos Temporada 6 [BluRay 1080p]", "Juego de tronos 6x09 BDR1080.mkv"),
+            ),
+        )
+        // Without the original title, a local title is a dub as far as anyone can tell.
+        assertEquals(listOf(true), doubts(ExpectedRelease("Money Heist", season = 3, episode = 2), original))
+    }
+
+    @Test
+    fun anOriginalInAnotherScriptTakesTheRomanisationsTheListGivesNextToTheTitle() {
+        val expected = ExpectedRelease("Attack on Titan", originalTitle = "進撃の巨人", season = 3, episode = 15)
+        val coNamed = stream("Attack on Titan/Shingeki no Kyojin ALL SEASONS 1080p", "Shingeki no Kyojin - S03E15 - Descent.mkv")
+        val romaji = stream("[Group] Shingeki no Kyojin S3 - 52 [1080p]", "[Group] Shingeki no Kyojin S03E15 [1080p].mkv")
+        val french = stream("L'attaque des Titans Saison 3 MULTI 1080p HDTV", "L.attaque.des.Titans.S03E15.mkv")
+
+        assertEquals(listOf(false, false, true), doubts(expected, coNamed, romaji, french))
     }
 
     @Test

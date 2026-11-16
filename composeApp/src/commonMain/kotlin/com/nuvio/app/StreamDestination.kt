@@ -825,6 +825,7 @@ internal fun StreamDestination(
     val expectedRelease = remember(meta, launch.title, launch.seasonNumber, launch.episodeNumber) {
         ExpectedRelease(
             title = meta?.name ?: launch.title,
+            originalTitle = meta?.originalTitle,
             // A show's year is its first season's; its releases name their own season's year or none.
             year = meta?.releaseInfo?.take(4)?.toIntOrNull()?.takeIf { launch.seasonNumber == null },
             season = launch.seasonNumber,

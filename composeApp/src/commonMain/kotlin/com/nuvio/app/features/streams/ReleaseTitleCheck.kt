@@ -1,8 +1,12 @@
 package com.nuvio.app.features.streams
 
-/** What a stream list is for, as far as a release's name can tell it apart: the title, its year and the episode. */
+/**
+ * What a stream list is for, as far as a release's name can tell it apart: the title (and the original-language one,
+ * when known), its year and the episode.
+ */
 internal data class ExpectedRelease(
     val title: String,
+    val originalTitle: String? = null,
     // A movie's release year; a show's is left out, since its releases name the year of a season or none.
     val year: Int? = null,
     val season: Int? = null,
@@ -12,22 +16,30 @@ internal data class ExpectedRelease(
 /**
  * Tells streams whose names point at something else than [expected]: a file named for another title (a wrong file
  * inside the right pack, as "One.Piece.(2023).S02E01" listed for Arcane S02E01), a movie named with another year (a
- * remake or a sequel), a file named for another episode, or an extra (a creditless ending, a music video). A name
- * that can't tell (no title in it, another script, an alternative title the list itself names next to [expected]'s)
- * is no doubt: a doubt only ranks a stream down.
+ * remake or a sequel), a file named for another episode, an extra (a creditless ending, a music video), or a title in
+ * another language than the original's: a dubbed release. A name that can't tell (no title in it, another script) is
+ * no doubt; neither is a romanised original title the list names next to [expected]'s when the original is in
+ * another script ("Kimi no Na wa" for "君の名は。"). A doubt only ranks a stream down.
  */
 internal class ReleaseTitleCheck(private val expected: ExpectedRelease, streams: List<StreamItem>) {
     // The whole title, and for one with a subtitle ("Dune: Part Two") also its main title, which a movie's year then
-    // tells apart from the sequels sharing it; each with and without a leading article.
-    private val titles = listOf(expected.title, expected.title.split(subtitleRegex).first())
+    // tells apart from the sequels sharing it; the original title when it is written in Latin letters; each with and
+    // without a leading article.
+    private val titles = listOfNotNull(
+        expected.title,
+        expected.title.split(subtitleRegex).first(),
+        expected.originalTitle?.takeIf { title -> nameTokens(title).all(::isLatin) },
+    )
         .map { title -> nameTokens(title.replace(parenthesisedRegex, " ")) }
         .flatMap { tokens -> listOf(tokens, tokens.drop(if (tokens.size > 1 && tokens.first() in articles) 1 else 0)) }
         .filter { it.isNotEmpty() }
         .distinct()
 
-    // The titles in names that also name the expected one, as in "La Casa De Papel AKA Money Heist" or
-    // "Бумажный дом / Money Heist / La Casa de Papel": the list itself calls them the same.
+    // For an original title in another script, the titles in names that also name the expected one, as in
+    // "Attack on Titan/Shingeki no Kyojin": the list's own romanisations of it.
     private val aliases = streams
+        .takeIf { expected.originalTitle?.let { original -> !nameTokens(original).all(::isLatin) } == true }
+        .orEmpty()
         .flatMap { it.releaseNames() }
         .filter { name -> matchAt(nameTokens(name)) != null }
         .map(::titlePart)
@@ -53,7 +65,7 @@ internal class ReleaseTitleCheck(private val expected: ExpectedRelease, streams:
         if (at != null) return if (namesAnotherYear(tokens, at)) Verdict.OTHER else Verdict.SAME
         val part = titlePart(name)
         return when {
-            part.isEmpty() || part.any { word -> word.any { it !in 'a'..'z' && !it.isDigit() } } -> Verdict.UNKNOWN
+            part.isEmpty() || !part.all(::isLatin) -> Verdict.UNKNOWN
             part.joinToString(" ") in genericNames || sceneFileRegex.matches(name) -> Verdict.UNKNOWN
             isAlias(part) || titles.any { title -> resembles(part.joinToString(""), title) } -> Verdict.SAME
             else -> Verdict.OTHER
@@ -67,18 +79,13 @@ internal class ReleaseTitleCheck(private val expected: ExpectedRelease, streams:
     }
 
     /**
-     * A title written another way: its initials ("GOT"), or a slip of a letter or two in a longer one ("Interstelar",
-     * "Szogun", "ShÅgun" read as "Shagun").
+     * A title written another way: its initials ("GOT"), or a slip of one letter in a longer one ("Interstelar",
+     * "ShÅgun" read as "Shagun"). Two letters off is already another language's title ("Interestelar").
      */
     private fun resembles(compactPart: String, title: List<String>): Boolean {
         if (title.size >= 2 && compactPart == title.joinToString("") { it.take(1) }) return true
         val compactTitle = title.joinToString("")
-        val slips = when {
-            compactTitle.length >= 9 -> 2
-            compactTitle.length >= 6 -> 1
-            else -> return false
-        }
-        return editDistance(compactPart, compactTitle) <= slips
+        return compactTitle.length >= MinSlipTitle && editDistance(compactPart, compactTitle) <= 1
     }
 
     /** Where a title starts in [tokens], word for word or with words run together ("Spiderman"); null if nowhere. */
@@ -126,6 +133,9 @@ internal class ReleaseTitleCheck(private val expected: ExpectedRelease, streams:
 
 // Below this, a title run together could hide inside other words.
 private const val MinCompactTitle = 5
+
+// Below this, one letter changes a short title into another word.
+private const val MinSlipTitle = 6
 
 /** The file name, then each line of the title and description; the name only tells the addon and resolution. */
 private fun StreamItem.releaseNames(): List<String> =
@@ -198,6 +208,9 @@ private val extensionRegex = Regex("""\.(mkv|mp4|avi|m4v|ts|webm)$""", RegexOpti
 
 private fun isReleaseMarker(token: String): Boolean =
     isYear(token) || releaseMarkerRegex.matches(token) || token in releaseWords
+
+/** Latin letters and digits only, once accents are dropped. */
+private fun isLatin(word: String): Boolean = word.all { it in 'a'..'z' || it.isDigit() }
 
 private fun isYear(token: String): Boolean = token.length == 4 && (token.startsWith("19") || token.startsWith("20")) &&
     token.all { it.isDigit() }
