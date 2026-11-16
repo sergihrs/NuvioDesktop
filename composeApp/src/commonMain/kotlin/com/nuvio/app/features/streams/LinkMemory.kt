@@ -63,7 +63,8 @@ internal class LinkMemory(
             val pack = RememberedPack(
                 infoHash = infoHash,
                 name = stream.name,
-                title = stream.title,
+                // The torrent's name: the file line under it names the episode it was found for.
+                title = stream.title?.lineSequence()?.firstOrNull(),
                 sources = stream.sources,
                 addonName = stream.addonName,
                 addonId = stream.addonId,
