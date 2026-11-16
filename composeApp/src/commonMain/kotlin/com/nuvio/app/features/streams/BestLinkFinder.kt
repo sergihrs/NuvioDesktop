@@ -33,15 +33,19 @@ internal class LinkProbeTarget(
     val neededBitsPerSecond: Double,
 )
 
-/** One reading of a probe, every second: the bytes read so far from the file's start, and who sent them. */
+/**
+ * One reading of a probe, every second: the bytes read so far from the file's start, who sent them, and how many
+ * tracker and DHT answers the engine has had, which tells a dead swarm from no network at all.
+ */
 internal data class LinkProbeSample(
     val elapsedMs: Long,
     val receivedBytes: Long,
     val deliveringPeers: Int,
     val connectedSeeds: Int,
+    val networkReplies: Int,
 )
 
-internal enum class LinkVerdict { WAITING, NO_PEERS, TOO_SLOW, TIGHT, SMOOTH }
+internal enum class LinkVerdict { WAITING, OFFLINE, NO_PEERS, TOO_SLOW, TIGHT, SMOOTH }
 
 internal data class LinkReading(
     val target: LinkProbeTarget,
@@ -84,12 +88,16 @@ internal fun readLinkProbe(
             pieceBytes = pieceBytes,
             score = 0.0,
             proven = false,
-            verdict = if (finished) LinkVerdict.NO_PEERS else LinkVerdict.WAITING,
+            verdict = when {
+                !finished -> LinkVerdict.WAITING
+                samples.none { it.networkReplies > 0 } -> LinkVerdict.OFFLINE
+                else -> LinkVerdict.NO_PEERS
+            },
         )
     }
     // From the reading before the first byte, when nothing had come yet.
     val measured = samples.subList((start - 1).coerceAtLeast(0), samples.size)
-    val origin = if (start == 0) LinkProbeSample(0, 0, 0, 0) else measured.first()
+    val origin = if (start == 0) LinkProbeSample(0, 0, 0, 0, 0) else measured.first()
     val sustained = bitsPerSecond(origin, measured.last())
     val stretches = measured.indices.mapNotNull { index ->
         measured.getOrNull(index + SteadyStretchSamples)?.let { end -> bitsPerSecond(measured[index], end) }

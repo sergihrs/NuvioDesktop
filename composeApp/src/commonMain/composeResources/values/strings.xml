@@ -1853,6 +1853,7 @@
     <string name="streams_best_link_found">Playing the best: %1$s, needs %2$s</string>
     <string name="streams_best_link_none">No link keeps up: best %1$s, needs %2$s</string>
     <string name="streams_best_link_no_peers">No source sent anything</string>
+    <string name="streams_best_link_offline">No connection: no tracker or peer answered</string>
     <string name="streams_best_link_peers">%1$d sending</string>
     <string name="streams_best_link_cancel">Cancel</string>
     <string name="streams_best_link_choose">Choose myself</string>

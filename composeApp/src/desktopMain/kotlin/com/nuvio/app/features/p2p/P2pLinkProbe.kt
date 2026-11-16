@@ -30,6 +30,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val PROBE_WINDOW_MS = 20_000L
 private const val SAMPLE_INTERVAL_MS = 1_000L
+// No tracker or DHT answer by then on any engine: no network, so no link can be found.
+private const val OFFLINE_AFTER_MS = 8_000L
 
 /**
  * Probes torrents side by side, each on an engine of its own (an engine reports its peers for all its torrents
@@ -62,7 +64,8 @@ internal object P2pLinkProbe {
                     probes.forEach { it.sample(elapsedMs) }
                     val readings = probes.map { it.reading(finished = false) }
                     onReadings(readings)
-                    if (readings.any(LinkReading::proven)) {
+                    val offline = elapsedMs >= OFFLINE_AFTER_MS && probes.none { it.reachedNetwork() }
+                    if (offline || readings.any(LinkReading::proven)) {
                         // The readers end once their engine goes.
                         runs.forEach(Job::cancel)
                         probes.forEach { it.shutdown() }
@@ -164,9 +167,12 @@ internal object P2pLinkProbe {
                     receivedBytes = receivedBytes.get(),
                     deliveringPeers = stats.downloadingPeers,
                     connectedSeeds = stats.connectedSeeds,
+                    networkReplies = stats.trackerReplyEvents + stats.dhtReplyEvents,
                 )
             }
         }
+
+        fun reachedNetwork(): Boolean = synchronized(samples) { samples.any { it.networkReplies > 0 } }
 
         fun reading(finished: Boolean): LinkReading =
             readLinkProbe(target, synchronized(samples) { samples.toList() }, pieceBytes, finished)

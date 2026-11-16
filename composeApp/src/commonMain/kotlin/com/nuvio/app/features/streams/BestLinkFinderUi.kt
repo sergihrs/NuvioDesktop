@@ -88,6 +88,7 @@ internal class BestLinkFinder(
                     keep = { bestLink(it)?.takeIf { best -> best.verdict == LinkVerdict.SMOOTH } },
                 )
                 all += readings
+                if (readings.all { it.verdict == LinkVerdict.OFFLINE }) break
                 val best = bestLink(readings)
                 if (style != BestLinkStyle.RANKED && best?.verdict == LinkVerdict.SMOOTH) {
                     state = FinderState.Found(best)
@@ -284,7 +285,13 @@ private fun headline(state: FinderState): String = when (state) {
             best.sustainedBitsPerSecond.megabits(),
             best.target.neededBitsPerSecond.megabits(),
         )
-    } ?: stringResource(Res.string.streams_best_link_no_peers)
+    } ?: stringResource(
+        if (state.readings.all { it.verdict == LinkVerdict.OFFLINE }) {
+            Res.string.streams_best_link_offline
+        } else {
+            Res.string.streams_best_link_no_peers
+        },
+    )
 }
 
 @Composable
@@ -331,7 +338,7 @@ private fun RateBar(reading: LinkReading) {
     val color = when (reading.verdict) {
         LinkVerdict.SMOOTH -> MaterialTheme.colorScheme.primary
         LinkVerdict.TIGHT -> MaterialTheme.colorScheme.tertiary
-        LinkVerdict.TOO_SLOW, LinkVerdict.NO_PEERS -> MaterialTheme.colorScheme.error
+        LinkVerdict.TOO_SLOW, LinkVerdict.NO_PEERS, LinkVerdict.OFFLINE -> MaterialTheme.colorScheme.error
         LinkVerdict.WAITING -> MaterialTheme.colorScheme.outline
     }
     val fill = (reading.sustainedBitsPerSecond / target.neededBitsPerSecond / MarginCap).toFloat().coerceIn(0f, 1f)

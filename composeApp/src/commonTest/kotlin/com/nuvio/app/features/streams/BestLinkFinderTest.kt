@@ -19,10 +19,10 @@ class BestLinkFinderTest {
     private fun samples(vararg megabytesPerSecond: Double, peers: Int = 4, firstSecondEmpty: Boolean = true) =
         buildList {
             var total = 0L
-            if (firstSecondEmpty) add(LinkProbeSample(1_000, 0, 0, 0))
+            if (firstSecondEmpty) add(LinkProbeSample(1_000, 0, 0, 0, 1))
             megabytesPerSecond.forEach { rate ->
                 total += (rate * 1_000_000).toLong()
-                add(LinkProbeSample((size + 1) * 1_000L, total, peers, peers))
+                add(LinkProbeSample((size + 1) * 1_000L, total, peers, peers, 1))
             }
         }
 
@@ -65,12 +65,19 @@ class BestLinkFinderTest {
 
     @Test
     fun aSwarmThatSentNothingHasNoPeersOnceTheProbeEnds() {
-        val silent = List(5) { LinkProbeSample((it + 1) * 1_000L, 0, 0, 0) }
+        val silent = List(5) { LinkProbeSample((it + 1) * 1_000L, 0, 0, 0, networkReplies = 3) }
 
         assertEquals(LinkVerdict.WAITING, readLinkProbe(target, silent, null, finished = false).verdict)
         val reading = readLinkProbe(target, silent, null, finished = true)
         assertEquals(LinkVerdict.NO_PEERS, reading.verdict)
         assertNull(bestLink(listOf(reading)))
+    }
+
+    @Test
+    fun withoutAnyTrackerOrDhtAnswerTheProbeIsOffline() {
+        val cutOff = List(8) { LinkProbeSample((it + 1) * 1_000L, 0, 0, 0, networkReplies = 0) }
+
+        assertEquals(LinkVerdict.OFFLINE, readLinkProbe(target, cutOff, null, finished = true).verdict)
     }
 
     @Test
