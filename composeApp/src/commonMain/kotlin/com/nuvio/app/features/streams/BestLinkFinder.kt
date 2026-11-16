@@ -352,10 +352,16 @@ internal fun LinkProbeTarget.probeBudgetBytes(windowMs: Long): Long =
 internal fun LinkProbeTarget.videoBytes(seconds: Int): Long = (neededBitsPerSecond / 8 * seconds).toLong()
 
 /**
- * The share of its own rate a link gets while racing [raceSize] links: three at once each saw a median of a quarter
- * (p25 10 %, p75 48 %, 2026-11-16). Per-size factors replace the one figure once they are measured.
+ * The share of its own rate a link gets while racing [raceSize] links: the median over the first 20 s, against the
+ * same link alone over the same 20 s (3 sets of 4 links behind the VPN, 2026-11-16). Single races spread widely
+ * (p25–p75 0.10–0.66 for three links), so this only screens out links hopeless even alone.
  */
-internal fun raceShare(raceSize: Int): Double = if (raceSize <= 1) 1.0 else RaceShare
+internal fun raceShare(raceSize: Int): Double = when {
+    raceSize <= 1 -> 1.0
+    raceSize == 2 -> 0.53
+    raceSize == 3 -> 0.38
+    else -> 0.20
+}
 
 /**
  * How long every race runs. It decides from the whole window, not from a fast first second: on the overnight probes,
@@ -369,7 +375,6 @@ private const val BufferRateMargin = 0.8
 // Longer than this, the user would rather pick a link or wait for another time.
 internal const val MaxBufferSeconds = 10 * 60
 
-private const val RaceShare = 0.25
 private const val RaceSize = 3
 private const val FallbackRaceSize = 2
 private const val MaxRaces = 2
