@@ -64,7 +64,10 @@ internal sealed interface FinderState {
     data object Dismissed : FinderState
 }
 
-/** The stream screen's finder: probes the rungs, highest resolution first, and plays or lists what it found. */
+/**
+ * The stream screen's finder: probes the rungs, highest resolution first, and plays the first that proves a link,
+ * else the best link any rung found; the ranked design only lists them.
+ */
 internal class BestLinkFinder(
     private val scope: CoroutineScope,
     val style: BestLinkStyle,
@@ -91,13 +94,20 @@ internal class BestLinkFinder(
                 if (readings.all { it.verdict == LinkVerdict.OFFLINE }) break
                 val best = bestLink(readings)
                 if (style != BestLinkStyle.RANKED && best?.verdict == LinkVerdict.SMOOTH) {
-                    state = FinderState.Found(best)
-                    onPlay(best.target.stream)
+                    play(best)
                     return@launch
                 }
             }
-            state = FinderState.Done(all)
+            // No resolution proved a link: the best one that sent anything still played in each such case of the
+            // overnight test, once it no longer shared the line with the other probes.
+            val fallback = bestLink(all)
+            if (style != BestLinkStyle.RANKED && fallback != null) play(fallback) else state = FinderState.Done(all)
         }
+    }
+
+    private fun play(reading: LinkReading) {
+        state = FinderState.Found(reading)
+        onPlay(reading.target.stream)
     }
 
     fun dismiss() {
