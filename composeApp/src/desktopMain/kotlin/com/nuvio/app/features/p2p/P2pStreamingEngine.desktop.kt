@@ -65,6 +65,8 @@ actual object P2pStreamingEngine {
     private var engine: NuvioEngine? = null
     private var engineConfigurationKey: EngineConfigurationKey? = null
     private val knownTorrentIds = mutableSetOf<String>()
+    private val stateDirectory = DesktopStorage.rootDir.resolve("nuvio-engine/state").toFile()
+    private val cacheDirectory = DesktopStorage.cacheDir.resolve("nuvio-engine").toFile()
 
     init {
         Runtime.getRuntime().addShutdownHook(
@@ -99,6 +101,24 @@ actual object P2pStreamingEngine {
             } finally {
                 _cacheState.value = _cacheState.value.copy(isClearing = false)
             }
+        }
+    }
+
+    /**
+     * Moves pieces of a torrent fetched elsewhere into the cache, so that the next stream of it checks them instead of
+     * fetching them again: the engine checks the files it finds for a torrent it has no resume state of. Not done when
+     * the engine holds the torrent or has any of it, which must not change under it.
+     */
+    internal suspend fun adoptPayload(torrentId: String, payload: File): Boolean = withContext(Dispatchers.IO) {
+        startMutex.withLock {
+            val hash = canonicalP2pInfoHash(torrentId)
+            val target = File(cacheDirectory, "payload/$hash")
+            val resume = File(stateDirectory, "nuvio-engine-state/resume/$hash.resume")
+            if (hash in knownTorrentIds || target.exists() || resume.exists() || !payload.isDirectory) {
+                return@withLock false
+            }
+            target.parentFile.mkdirs()
+            payload.renameTo(target)
         }
     }
 
@@ -303,8 +323,6 @@ actual object P2pStreamingEngine {
         closeEngine(engine)
         currentCoroutineContext().ensureActive()
         removeLegacyTorrServerData()
-        val stateDirectory = DesktopStorage.rootDir.resolve("nuvio-engine/state").toFile()
-        val cacheDirectory = DesktopStorage.cacheDir.resolve("nuvio-engine").toFile()
         check(stateDirectory.mkdirs() || stateDirectory.isDirectory) {
             "Could not create the Nuvio Engine state directory"
         }

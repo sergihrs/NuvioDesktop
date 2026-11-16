@@ -1846,6 +1846,16 @@
     <string name="streams_no_direct_link">No direct stream link available</string>
     <string name="streams_no_metadata">No metadata available</string>
     <string name="streams_recommended">Recommended</string>
+    <string name="streams_best_link_find">Find best link</string>
+    <string name="streams_best_link_finding">Finding best link…</string>
+    <string name="streams_best_link_connecting">%1$d sources · connecting</string>
+    <string name="streams_best_link_progress">%1$d sources · best %2$s, needs %3$s</string>
+    <string name="streams_best_link_found">Playing the best: %1$s, needs %2$s</string>
+    <string name="streams_best_link_none">No link keeps up: best %1$s, needs %2$s</string>
+    <string name="streams_best_link_no_peers">No source sent anything</string>
+    <string name="streams_best_link_peers">%1$d sending</string>
+    <string name="streams_best_link_cancel">Cancel</string>
+    <string name="streams_swarm_now">Now %1$d seeding · %2$d leeching</string>
     <string name="streams_refresh">Refresh streams</string>
     <string name="streams_resume_from_percent">Resume from %1$d%</string>
     <string name="streams_resume_from_time">Resume from %1$s</string>

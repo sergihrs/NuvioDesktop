@@ -103,6 +103,7 @@ import com.nuvio.app.features.debrid.DirectDebridPlayableResult
 import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
 import com.nuvio.app.features.debrid.toastMessage
 import com.nuvio.app.features.details.MetaScreenBackgroundMode
+import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
@@ -798,6 +799,26 @@ internal fun StreamList(
     ) {
         value = withContext(Dispatchers.Default) { buildStreamSectionRenderModels(filteredGroups, runtimeMinutes) }
     }
+    val p2pSettings by remember {
+        P2pSettingsRepository.ensureLoaded()
+        P2pSettingsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val probeTorrents = LinkProbe.isAvailable && AppFeaturePolicy.p2pEnabled && p2pSettings.p2pEnabled
+    val bestLinkRungs by produceState(emptyList<List<LinkProbeTarget>>(), filteredGroups, runtimeMinutes, probeTorrents) {
+        value = if (probeTorrents) {
+            withContext(Dispatchers.Default) { bestLinkRungs(filteredGroups.flatMap { it.streams }, runtimeMinutes) }
+        } else {
+            emptyList()
+        }
+    }
+    val torrentHashes = remember(filteredGroups) {
+        filteredGroups.flatMap { group -> group.streams.mapNotNull { it.p2pInfoHash } }.toSet()
+    }
+    val swarmCounts by produceState(emptyMap<String, SwarmCount>(), torrentHashes, probeTorrents) {
+        if (probeTorrents && torrentHashes.isNotEmpty()) {
+            value = LinkProbe.swarmCounts(filteredGroups.flatMap { it.streams })
+        }
+    }
     val torrentNotSupportedText = stringResource(Res.string.streams_torrent_not_supported)
     val recommendedText = stringResource(Res.string.streams_recommended)
     val listState = rememberLazyListState()
@@ -864,6 +885,15 @@ internal fun StreamList(
                 }
 
                 else -> {
+                    if (bestLinkRungs.isNotEmpty()) {
+                        item(key = "best_link_finder") {
+                            BestLinkFinderCard(
+                                rungs = bestLinkRungs,
+                                onPlay = { stream -> onStreamSelected(stream, resumePositionMs, resumeProgressFraction) },
+                                modifier = Modifier.padding(bottom = 10.dp),
+                            )
+                        }
+                    }
                     streamSections.forEach { section ->
                         streamSection(
                             section = section,
@@ -876,6 +906,7 @@ internal fun StreamList(
                             torrentNotSupportedText = torrentNotSupportedText,
                             recommendedText = recommendedText,
                             fetchingText = fetchingText,
+                            swarmCounts = swarmCounts,
                             onStreamSelected = onStreamSelected,
                             onStreamLongPress = onStreamLongPress,
                             onStreamSecondaryClick = onStreamSecondaryClick,
@@ -964,6 +995,7 @@ private fun LazyListScope.streamSection(
     torrentNotSupportedText: String,
     recommendedText: String,
     fetchingText: String,
+    swarmCounts: Map<String, SwarmCount>,
     onStreamSelected: (stream: StreamItem, resumePositionMs: Long?, resumeProgressFraction: Float?) -> Unit,
     onStreamLongPress: (StreamItem) -> Unit,
     onStreamSecondaryClick: (StreamItem, Offset) -> Unit,
@@ -1032,6 +1064,9 @@ private fun LazyListScope.streamSection(
                     }
                 },
                 tag = recommendedText.takeIf { renderItem.recommended },
+                swarm = stream.p2pInfoHash?.let { swarmCounts[it.lowercase()] }?.let { count ->
+                    stringResource(Res.string.streams_swarm_now, count.seeders, count.leechers)
+                },
             )
             Spacer(modifier = Modifier.height(10.dp))
         }

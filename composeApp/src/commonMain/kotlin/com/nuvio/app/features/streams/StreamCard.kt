@@ -79,6 +79,8 @@ internal fun StreamCard(
     outlined: Boolean = false,
     // A pill after the name, such as how much of a season the stream covers; the current stream's label wins.
     tag: String? = null,
+    // The torrent's swarm as its trackers count it now, under the stream's own texts.
+    swarm: String? = null,
 ) {
     val partyLabel = if (isCurrent) null else LocalStreamHighlight.current(stream)
     val cardShape = RoundedCornerShape(12.dp)
@@ -180,6 +182,15 @@ internal fun StreamCard(
                         lineHeight = 18.sp,
                     ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (swarm != null) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = swarm,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
 
