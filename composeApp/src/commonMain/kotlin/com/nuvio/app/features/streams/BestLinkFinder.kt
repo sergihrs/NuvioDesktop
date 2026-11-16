@@ -160,10 +160,10 @@ internal fun bestLinkRungs(
 internal fun LinkProbeTarget.probeBudgetBytes(windowMs: Long): Long =
     (neededBitsPerSecond / 8 * MarginCap * windowMs / 1000).toLong()
 
-internal const val SmoothScore = 1.5
+private const val SmoothScore = 1.5
 internal const val MarginCap = 3.0
-internal const val ProvenBufferSeconds = 10
-internal const val ProvenRate = 1.5
+private const val ProvenBufferSeconds = 10
+private const val ProvenRate = 1.5
 private const val RecentMs = 3_000L
 private const val SteadyStretchSamples = 3
 
