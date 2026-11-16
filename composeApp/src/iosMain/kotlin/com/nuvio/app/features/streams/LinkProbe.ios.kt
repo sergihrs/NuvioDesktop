@@ -5,9 +5,10 @@ internal actual object LinkProbe {
 
     actual suspend fun probe(
         targets: List<LinkProbeTarget>,
+        windowMs: Long,
+        aheadSeconds: Int,
         onReadings: (List<LinkReading>) -> Unit,
-        keep: (List<LinkReading>) -> LinkReading?,
-        prebufferSeconds: Int,
+        keep: (List<LinkReading>) -> Keep?,
     ): List<LinkReading> = emptyList()
 
     actual suspend fun adoptPrepared(infoHash: String): Boolean = false

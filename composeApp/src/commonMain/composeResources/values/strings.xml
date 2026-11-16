@@ -1854,8 +1854,12 @@
     <string name="streams_best_link_choose">Choose myself</string>
     <string name="streams_best_link_no_peers">No source sent anything</string>
     <string name="streams_best_link_offline">No connection: no tracker or peer answered</string>
-    <string name="streams_best_link_slow">Slow sources: playing the fastest link</string>
-    <string name="streams_best_link_very_slow">Very slow sources: playing the fastest link. If it stalls, pick another in Sources</string>
+    <string name="streams_best_link_too_slow">Sources too slow to play</string>
+    <string name="streams_best_link_slow">Slow sources</string>
+    <string name="streams_best_link_buffering">Buffering so it plays without stalls</string>
+    <string name="streams_best_link_buffered">%1$s / %2$s MB · %3$d% · %4$s</string>
+    <string name="streams_best_link_eta">About %1$s left</string>
+    <string name="streams_best_link_play_now">Play now</string>
     <string name="streams_refresh">Refresh streams</string>
     <string name="streams_resume_from_percent">Resume from %1$d%</string>
     <string name="streams_resume_from_time">Resume from %1$s</string>

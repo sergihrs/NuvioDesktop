@@ -5,13 +5,13 @@ import com.nuvio.app.core.storage.DesktopStorage
 import com.nuvio.app.features.streams.EpisodeFile
 import com.nuvio.app.features.streams.EpisodeKey
 import com.nuvio.app.features.streams.FilenameEpisodeMatcher
+import com.nuvio.app.features.streams.Keep
 import com.nuvio.app.features.streams.LinkProbeSample
 import com.nuvio.app.features.streams.LinkProbeTarget
 import com.nuvio.app.features.streams.LinkReading
 import com.nuvio.app.features.streams.ProbeWindowMs
 import com.nuvio.app.features.streams.probeBudgetBytes
 import com.nuvio.app.features.streams.readLinkProbe
-import com.nuvio.app.features.streams.videoBytes
 import com.nuvio.engine.NuvioEngine
 import com.nuvio.engine.NuvioStream
 import java.io.File
@@ -24,29 +24,27 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 private const val SAMPLE_INTERVAL_MS = 1_000L
 // No tracker or DHT answer by then on any engine: no network, so no link can be found.
 private const val OFFLINE_AFTER_MS = 8_000L
-// How long a kept link may take to read its pre-buffer after the race.
-private const val PREBUFFER_TIMEOUT_MS = 120_000L
 
 /**
  * Probes torrents side by side, each on an engine of its own (an engine reports its peers for all its torrents
  * together), with upload disabled. Each probe reads its file from the start through the engine's loopback URL, as
- * playback does, so the engine fetches the head pieces first. Every probe runs for [ProbeWindowMs], or until it has
- * read its budget, after which a faster swarm would score no better; ending it also frees the line for the others.
- * All probes end early only when no tracker or peer answers at all.
+ * playback does, so the engine fetches the head pieces first. Every probe reads for the window, or until it has read
+ * its budget, after which a faster swarm would score no better; stopping it also frees the line for the others. All
+ * probes end early only when no tracker or peer answers at all. The kept link's engine stays and reads on.
  *
  * Probes live in a folder of the cache that is emptied at startup and on exit, so nothing they fetched outlives the
  * app unless playback took it over.
@@ -57,7 +55,7 @@ internal object P2pLinkProbe {
     private val probeRoot = DesktopStorage.cacheDir.resolve("nuvio-link-probe").toFile()
     private val races = AtomicInteger()
 
-    // Pre-buffered pieces waiting for their playback, by info hash.
+    // Parked pieces waiting for their playback, by info hash.
     private val prepared = ConcurrentHashMap<String, PreparedPayload>()
 
     init {
@@ -71,40 +69,41 @@ internal object P2pLinkProbe {
 
     suspend fun probe(
         targets: List<LinkProbeTarget>,
+        windowMs: Long,
+        aheadSeconds: Int,
         onReadings: (List<LinkReading>) -> Unit,
-        keep: (List<LinkReading>) -> LinkReading?,
-        prebufferSeconds: Int,
+        keep: (List<LinkReading>) -> Keep?,
     ): List<LinkReading> = withContext(Dispatchers.IO) {
         P2pSettingsRepository.ensureLoaded()
         val raceDirectory = File(probeRoot, "race-${races.incrementAndGet()}")
-        val probes = targets.mapIndexed { index, target -> Probe(target, File(raceDirectory, index.toString())) }
+        val probes = targets.mapIndexed { index, target ->
+            Probe(target, File(raceDirectory, index.toString()), aheadSeconds)
+        }
         try {
             coroutineScope {
-                val runs = probes.map { probe -> launch { probe.run() } }
-                val sampler = launch {
-                    val startedAtMs = nowMs()
-                    while (isActive) {
-                        delay(SAMPLE_INTERVAL_MS)
-                        val elapsedMs = nowMs() - startedAtMs
-                        probes.forEach { it.sample(elapsedMs) }
-                        onReadings(probes.map { it.reading(finished = false) })
-                        if (elapsedMs >= OFFLINE_AFTER_MS && probes.none { it.reachedNetwork() }) {
-                            runs.forEach { it.cancel() }
-                        }
-                    }
+                probes.forEach { it.start(this) }
+                val startedAtMs = nowMs()
+                while (nowMs() - startedAtMs < windowMs && probes.any(Probe::isReading)) {
+                    delay(SAMPLE_INTERVAL_MS)
+                    val elapsedMs = nowMs() - startedAtMs
+                    probes.forEach { it.sample(elapsedMs) }
+                    onReadings(probes.map { it.reading(finished = false) })
+                    if (elapsedMs >= OFFLINE_AFTER_MS && probes.none { it.reachedNetwork() }) break
                 }
-                runs.joinAll()
-                sampler.cancel()
+                val readings = probes.map { it.reading(finished = true) }
+                val kept = keep(readings)
+                val keptProbe = kept?.let { probes.first { probe -> probe.target === it.reading.target } }
+                probes.filter { it !== keptProbe }.forEach { it.stop() }
+                if (kept != null && keptProbe != null) {
+                    keptProbe.readOn(this, startedAtMs, kept.readOn)
+                    keptProbe.stop()
+                    if (kept.park) keptProbe.park() else keptProbe.handOver()
+                }
+                readings
             }
-            val readings = probes.map { it.reading(finished = true) }
-            keep(readings)?.let { kept ->
-                val probe = probes.first { it.target === kept.target }
-                if (prebufferSeconds > 0) probe.prebuffer(prebufferSeconds) else probe.handOver()
-            }
-            readings
         } finally {
             withContext(NonCancellable) {
-                probes.forEach { it.shutdown() }
+                probes.forEach { it.stop() }
                 raceDirectory.listFiles()?.filter { dir -> prepared.values.none { it.directory == dir } }
                     ?.forEach { it.deleteRecursively() }
                 // Only once empty.
@@ -113,7 +112,7 @@ internal object P2pLinkProbe {
         }
     }
 
-    /** Moves pre-buffered pieces of a torrent into the stream cache, for the playback that starts it now. */
+    /** Moves parked pieces of a torrent into the stream cache, for the playback that starts it now. */
     suspend fun adoptPrepared(infoHash: String): Boolean {
         val payload = prepared.remove(infoHash.lowercase()) ?: return false
         return P2pStreamingEngine.adoptPayload(payload.torrentId, payload.payload).also { adopted ->
@@ -126,7 +125,7 @@ internal object P2pLinkProbe {
 
     private class PreparedPayload(val torrentId: String, val directory: File, val payload: File)
 
-    private class Probe(val target: LinkProbeTarget, val directory: File) {
+    private class Probe(val target: LinkProbeTarget, val directory: File, val aheadSeconds: Int) {
         private val samples = mutableListOf<LinkProbeSample>()
         private val receivedBytes = AtomicLong()
 
@@ -145,12 +144,18 @@ internal object P2pLinkProbe {
 
         @Volatile
         private var episodeFiles: Map<EpisodeKey, EpisodeFile> = emptyMap()
+        private var reader: Job? = null
 
-        suspend fun run() = coroutineScope {
-            val reader = launch {
+        val isReading: Boolean get() = reader?.isActive == true
+
+        /** Joins the swarm and reads the file from its start until the budget is read. */
+        fun start(scope: CoroutineScope) {
+            reader = scope.launch {
                 try {
                     val activeEngine = createEngine().also { engine = it }
-                    val id = activeEngine.addMagnet(magnet())
+                    val id = activeEngine.addMagnet(
+                        buildP2pMagnetUri(target.infoHash, (P2pStreamingEngine.DEFAULT_TRACKERS + target.stream.p2pTrackers).distinct()),
+                    )
                     torrentId = id
                     val activeStream = activeEngine.prepareStream(id, target.stream.p2pFileIdx, target.stream.behaviorHints.filename)
                     stream = activeStream
@@ -163,20 +168,21 @@ internal object P2pLinkProbe {
                     log.w(error) { "Probe of ${target.infoHash.take(12)} failed" }
                 }
             }
-            try {
-                withTimeoutOrNull(ProbeWindowMs) { reader.join() }
-            } finally {
-                // A read blocked on a slow piece only ends when the engine goes; without a reader the engine would go
-                // on fetching the whole file.
-                reader.cancel()
-                withContext(NonCancellable) {
-                    shutdown()
-                    reader.join()
-                }
+        }
+
+        /** Reads on without a budget while [keepReading] says so, asked every second. */
+        suspend fun readOn(scope: CoroutineScope, startedAtMs: Long, keepReading: (Long, Double) -> Boolean) {
+            budgetBytes = Long.MAX_VALUE
+            // Its window's read ended at the budget.
+            if (!isReading) stream?.let { activeStream -> reader = scope.launch { read(activeStream) } }
+            // Its rate since its first byte: steadier than its last seconds, which jump with each piece.
+            while (keepReading(receivedBytes.get(), reading(finished = false).bitsPerSecond)) {
+                delay(SAMPLE_INTERVAL_MS)
+                sample(nowMs() - startedAtMs)
             }
         }
 
-        /** Reads the file from its start until the budget is read; the engine ends a response on a slow piece. */
+        /** Reads the file from where it stands until the budget is read; the engine ends a response on a slow piece. */
         private suspend fun read(activeStream: NuvioStream) {
             while (currentCoroutineContext().isActive && receivedBytes.get() < budgetBytes) {
                 val request = HttpRequest.newBuilder(URI(activeStream.url))
@@ -226,7 +232,7 @@ internal object P2pLinkProbe {
         fun reachedNetwork(): Boolean = synchronized(samples) { samples.any { it.networkReplies > 0 } }
 
         fun reading(finished: Boolean): LinkReading =
-            readLinkProbe(target, synchronized(samples) { samples.toList() }, pieceBytes, episodeFiles, finished)
+            readLinkProbe(target, synchronized(samples) { samples.toList() }, pieceBytes, episodeFiles, finished, aheadSeconds)
 
         /** Leaves the pieces read for the stream that starts next. */
         suspend fun handOver() {
@@ -236,54 +242,33 @@ internal object P2pLinkProbe {
             }
         }
 
-        /**
-         * Reads on from where the race left off, on a fresh engine that checks the pieces already here, until
-         * [seconds] of video are in, then keeps the pieces aside for [adoptPrepared].
-         */
-        suspend fun prebuffer(seconds: Int) {
+        /** Keeps the pieces aside for [adoptPrepared]; one parked torrent at a time, the one before never followed. */
+        fun park() {
             val id = torrentId ?: return
-            budgetBytes = maxOf(budgetBytes, target.videoBytes(seconds))
-            try {
-                withTimeoutOrNull(PREBUFFER_TIMEOUT_MS) {
-                    val activeEngine = createEngine().also { engine = it }
-                    activeEngine.addMagnet(magnet())
-                    read(activeEngine.prepareStream(id, target.stream.p2pFileIdx, target.stream.behaviorHints.filename))
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Exception) {
-                log.w(error) { "Pre-buffer of ${id.take(12)} failed" }
-            } finally {
-                withContext(NonCancellable) { shutdown() }
-            }
-            // One pre-buffer at a time: the one before was for an episode that did not follow.
             prepared.values.forEach { it.directory.deleteRecursively() }
             prepared.clear()
             prepared[target.infoHash.lowercase()] = PreparedPayload(id, directory, payload(id))
         }
 
-        private fun magnet(): String =
-            buildP2pMagnetUri(target.infoHash, (P2pStreamingEngine.DEFAULT_TRACKERS + target.stream.p2pTrackers).distinct())
-
         private fun payload(id: String) = File(directory, "cache/payload/$id")
 
-        suspend fun shutdown() {
-            val activeEngine = engine ?: return
+        /** Ends the read and the engine; a read blocked on a slow piece only ends when the engine goes. */
+        suspend fun stop() = withContext(NonCancellable) {
+            reader?.cancel()
+            val activeEngine = engine
             engine = null
             try {
-                activeEngine.shutdown()
+                activeEngine?.shutdown()
             } catch (error: Exception) {
                 log.w(error) { "Error shutting down a probe engine" }
             }
+            reader?.join()
         }
 
         private fun createEngine(): NuvioEngine {
             val stateDirectory = File(directory, "state")
             val cacheDirectory = File(directory, "cache")
-            check(
-                (stateDirectory.mkdirs() || stateDirectory.isDirectory) &&
-                    (cacheDirectory.mkdirs() || cacheDirectory.isDirectory),
-            ) { "Could not create the probe directories" }
+            check(stateDirectory.mkdirs() && cacheDirectory.mkdirs()) { "Could not create the probe directories" }
             return DesktopEngineLibrary.runtime.create(
                 buildNuvioEngineConfig(
                     stateDirectory = stateDirectory,

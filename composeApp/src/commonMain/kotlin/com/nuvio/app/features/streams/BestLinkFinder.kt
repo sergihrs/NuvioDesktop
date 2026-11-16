@@ -2,31 +2,46 @@ package com.nuvio.app.features.streams
 
 import com.nuvio.app.features.debrid.DebridStreamResolution
 import kotlin.math.ceil
-import kotlin.math.min
 
 /**
- * Tries torrent streams side by side for [ProbeWindowMs], the way playback reads them, to find one whose swarm keeps
- * up with its bitrate. Each one probed gets an engine of its own that never uploads; the one [probe]'s `keep` picks
- * leaves its pieces for the playback that follows (after reading on for [prebufferSeconds] of video, when asked, and
- * kept aside until [adoptPrepared] hands them over), the others' pieces are deleted.
+ * Tries torrent streams side by side for a window, the way playback reads them, to find one whose swarm keeps up
+ * with its bitrate. Each one probed gets an engine of its own that never uploads. The link [probe]'s `keep` picks
+ * reads on as its [Keep] says and leaves its pieces for the playback that follows (kept aside until [adoptPrepared]
+ * hands them over, when parked); the others' pieces are deleted.
  */
 internal expect object LinkProbe {
     val isAvailable: Boolean
 
+    /**
+     * Probes [targets] for [windowMs]; [aheadSeconds] of video the kept link will hold before it plays count
+     * towards its pass bar.
+     */
     suspend fun probe(
         targets: List<LinkProbeTarget>,
+        windowMs: Long,
+        aheadSeconds: Int,
         onReadings: (List<LinkReading>) -> Unit,
-        keep: (List<LinkReading>) -> LinkReading?,
-        prebufferSeconds: Int = 0,
+        keep: (List<LinkReading>) -> Keep?,
     ): List<LinkReading>
 
-    /** Hands the pieces a probe pre-buffered for this torrent to the playback that starts it next. */
+    /** Hands the pieces a probe parked for this torrent to the playback that starts it next. */
     suspend fun adoptPrepared(infoHash: String): Boolean
 
     fun loadMemory(): String?
 
     fun saveMemory(payload: String)
 }
+
+/**
+ * The link a probe keeps after its window. It reads on while [readOn] says so, asked every second with the bytes it
+ * holds and its rate since its first byte; then its pieces go to the stream cache, or wait for
+ * [LinkProbe.adoptPrepared] when [park]ed.
+ */
+internal class Keep(
+    val reading: LinkReading,
+    val park: Boolean,
+    val readOn: (heldBytes: Long, bitsPerSecond: Double) -> Boolean,
+)
 
 internal class LinkProbeTarget(
     val stream: StreamItem,
@@ -36,7 +51,11 @@ internal class LinkProbeTarget(
     val neededBitsPerSecond: Double,
     // Its name points at something else than what the list is for.
     val doubtful: Boolean = false,
-)
+) {
+    /** The video's length, from its size and bitrate; none when the bitrate is unknown. */
+    val runtimeSeconds: Double
+        get() = if (neededBitsPerSecond > 0) sizeBytes * 8 / neededBitsPerSecond else 0.0
+}
 
 /**
  * One reading of a probe, every second: the bytes read so far from the file's start, who sent them, and how many
@@ -56,28 +75,24 @@ internal data class LinkReading(
     val target: LinkProbeTarget,
     val elapsedMs: Long,
     val firstByteMs: Long?,
-    // Bits per second read from the first byte on, and the lowest fifth of its 3-second stretches.
-    val sustainedBitsPerSecond: Double,
-    val steadyBitsPerSecond: Double,
+    // Bits per second read from the first byte on: the rate shown and compared.
+    val bitsPerSecond: Double,
+    val heldBytes: Long,
     val deliveringPeers: Int,
     val connectedSeeds: Int,
     val pieceBytes: Long?,
     // The episodes the torrent holds a file for, once its file list is known.
     val episodeFiles: Map<EpisodeKey, EpisodeFile>,
-    val score: Double,
-    // It holds [PassBufferSeconds] of video and read at least as fast as the bitrate: it can play.
+    // It holds [PassBufferSeconds] of video and reads fast enough to play to the end without a stall.
     val passes: Boolean,
     val verdict: LinkVerdict,
 )
 
 /**
- * Rates a probe. A link passes once it holds [PassBufferSeconds] of video and its sustained rate reaches the bitrate:
- * replayed over the 88 resolutions of 53 titles probed three links at a time, the best passing link at 10 s played
- * in every case alone, while three links racing each saw a median of only a quarter of their own rate. The score
- * tells the links apart: the margin is the read rate over the stream's bitrate, the sustained and the steady rate
- * weighed equally and capped at [MarginCap], since more does not play any better. A swarm whose peak is one or two
- * sending peers stalls when one leaves, and big pieces hold the playable buffer back until each one is whole, so both
- * lower it.
+ * Rates a probe. A link passes once it holds [PassBufferSeconds] of video and reads at least at the no-stall share
+ * of its bitrate ([noStallShare]) for what it holds, or for [aheadSeconds] when it will read that far ahead before
+ * playing. The race rate needs no margin of its own: links racing share the line, and of 180 probed links, 96 % then
+ * read faster alone over the next 35 s (p05 1.06× the race rate, median 5.7×).
  */
 internal fun readLinkProbe(
     target: LinkProbeTarget,
@@ -85,6 +100,7 @@ internal fun readLinkProbe(
     pieceBytes: Long?,
     episodeFiles: Map<EpisodeKey, EpisodeFile>,
     finished: Boolean,
+    aheadSeconds: Int = 0,
 ): LinkReading {
     val elapsedMs = samples.lastOrNull()?.elapsedMs ?: 0L
     val start = samples.indexOfFirst { it.receivedBytes > 0 }
@@ -93,13 +109,12 @@ internal fun readLinkProbe(
             target = target,
             elapsedMs = elapsedMs,
             firstByteMs = null,
-            sustainedBitsPerSecond = 0.0,
-            steadyBitsPerSecond = 0.0,
+            bitsPerSecond = 0.0,
+            heldBytes = 0,
             deliveringPeers = samples.lastOrNull()?.deliveringPeers ?: 0,
             connectedSeeds = samples.maxOfOrNull { it.connectedSeeds } ?: 0,
             pieceBytes = pieceBytes,
             episodeFiles = episodeFiles,
-            score = 0.0,
             passes = false,
             verdict = when {
                 !finished -> LinkVerdict.WAITING
@@ -111,42 +126,59 @@ internal fun readLinkProbe(
     // From the reading before the first byte, when nothing had come yet.
     val measured = samples.subList((start - 1).coerceAtLeast(0), samples.size)
     val origin = if (start == 0) LinkProbeSample(0, 0, 0, 0, 0) else measured.first()
-    val sustained = bitsPerSecond(origin, measured.last())
-    val stretches = measured.indices.mapNotNull { index ->
-        measured.getOrNull(index + SteadyStretchSamples)?.let { end -> bitsPerSecond(measured[index], end) }
-    }
-    val steady = if (stretches.isEmpty()) sustained else lowerFifth(stretches)
-    val delivering = measured.maxOf { it.deliveringPeers }
+    val last = measured.last()
+    val rate = bitsPerSecond(origin, last)
     val needed = target.neededBitsPerSecond
-    val margin = min((sustained + steady) / 2 / needed, MarginCap)
-    val score = margin * peerFactor(delivering) * pieceFactor(pieceBytes)
-    val passes = measured.last().receivedBytes * 8 >= PassBufferSeconds * needed && sustained >= needed
+    val heldSeconds = maxOf(last.receivedBytes * 8 / needed, aheadSeconds.toDouble())
+    val passes = last.receivedBytes >= target.videoBytes(PassBufferSeconds) &&
+        rate >= needed * noStallShare(heldSeconds, target.runtimeSeconds)
     return LinkReading(
         target = target,
         elapsedMs = elapsedMs,
         firstByteMs = samples[start].elapsedMs,
-        sustainedBitsPerSecond = sustained,
-        steadyBitsPerSecond = steady,
-        deliveringPeers = delivering,
+        bitsPerSecond = rate,
+        heldBytes = last.receivedBytes,
+        deliveringPeers = measured.maxOf { it.deliveringPeers },
         connectedSeeds = samples.maxOf { it.connectedSeeds },
         pieceBytes = pieceBytes,
         episodeFiles = episodeFiles,
-        score = score,
         passes = passes,
         verdict = when {
-            passes && score >= SmoothScore -> LinkVerdict.SMOOTH
+            passes && rate >= SmoothShare * needed -> LinkVerdict.SMOOTH
             passes -> LinkVerdict.TIGHT
             else -> LinkVerdict.TOO_SLOW
         },
     )
 }
 
-/** The best link of readings, the earlier one (the ranking's order) on a tie; none when none sent anything. */
-internal fun bestLink(readings: List<LinkReading>): LinkReading? =
-    readings.filter { it.firstByteMs != null }.maxByOrNull { it.score }
+/**
+ * The share of the bitrate a steady read must reach so that playback, starting with [heldSeconds] of video in hand,
+ * never runs dry before the end of [runtimeSeconds]: the deficit grows until the end, where it must not pass what was
+ * held, so rate ÷ bitrate ≥ 1 − held ÷ runtime. The full bitrate when the runtime is unknown.
+ */
+internal fun noStallShare(heldSeconds: Double, runtimeSeconds: Double): Double =
+    if (runtimeSeconds <= 0) 1.0 else (1 - heldSeconds / runtimeSeconds).coerceIn(0.0, 1.0)
 
 /**
- * The link a race picks: the best passing one of the highest resolution any link passed at, since a proven lower
+ * The bytes to hold before playing at [bitsPerSecond] without a stall, the rate cut to [BufferRateMargin] of itself:
+ * a link's own rate later in a playback fell below its first 20 s in 10 % of 180 solo reads, to 0.78× at the p05.
+ */
+internal fun LinkProbeTarget.noStallBytes(bitsPerSecond: Double): Long {
+    val share = if (neededBitsPerSecond > 0) bitsPerSecond * BufferRateMargin / neededBitsPerSecond else 0.0
+    val heldSeconds = runtimeSeconds * (1 - share).coerceIn(0.0, 1.0)
+    return maxOf(videoBytes(PassBufferSeconds), ceil(heldSeconds * neededBitsPerSecond / 8).toLong())
+}
+
+/** The fastest link that sent anything, the earlier one (the ranking's order) on a tie. */
+internal fun bestLink(readings: List<LinkReading>): LinkReading? =
+    readings.filter { it.firstByteMs != null }.maxByOrNull { it.bitsPerSecond }
+
+/** The order a race shows its links in: those that pass first, each part by rate. */
+internal fun raceOrder(readings: List<LinkReading>): List<LinkReading> =
+    readings.sortedWith(compareByDescending<LinkReading> { it.passes }.thenByDescending { it.bitsPerSecond })
+
+/**
+ * The link a race picks: the fastest passing one of the highest resolution any link passed at, since a proven lower
  * resolution beats an unproven higher one; a doubtful one only in a race of doubtful links. When it plays smoothly
  * and a link that holds later episodes of [episode] plays smoothly too, that one, so the next episode needs no
  * search.
@@ -156,15 +188,29 @@ internal fun pickPassing(readings: List<LinkReading>, episode: EpisodeKey?): Lin
     val resolution = passing.maxOfOrNull { it.target.resolution.value } ?: return null
     val atBest = passing.filter { it.target.resolution.value == resolution }
     val best = bestLink(atBest) ?: return null
-    if (episode == null || best.score < SmoothScore) return best
-    val packs = atBest.filter { reading -> reading.score >= SmoothScore && reading.episodeFiles.keys.any { it > episode } }
+    if (episode == null || best.verdict != LinkVerdict.SMOOTH) return best
+    val packs = atBest.filter { reading ->
+        reading.verdict == LinkVerdict.SMOOTH && reading.episodeFiles.keys.any { it > episode }
+    }
     return bestLink(packs) ?: best
+}
+
+/** How far a link that keeps buffering is from playing without a stall. */
+internal data class BufferProgress(
+    val target: LinkProbeTarget,
+    val heldBytes: Long,
+    val neededBytes: Long,
+    val bitsPerSecond: Double,
+) {
+    // Seconds until [neededBytes] are in at this rate; none while nothing comes.
+    val etaSeconds: Int?
+        get() = if (bitsPerSecond <= 0) null else ceil((neededBytes - heldBytes).coerceAtLeast(0) * 8 / bitsPerSecond).toInt()
 }
 
 /** What a finder ends with. */
 internal sealed interface FinderOutcome {
-    // [reading] passed, or none did and it is the best that sent anything ([slow]); it may be [farBelow] its bitrate.
-    data class Found(val reading: LinkReading, val slow: Boolean, val farBelow: Boolean) : FinderOutcome
+    // [reading] passed a race, or, [buffered], held enough for no stall, or was played early by the user.
+    data class Found(val reading: LinkReading, val buffered: Boolean) : FinderOutcome
 
     // Proven a short while ago: plays without a race.
     data class Remembered(val target: LinkProbeTarget) : FinderOutcome
@@ -172,14 +218,20 @@ internal sealed interface FinderOutcome {
     data object Offline : FinderOutcome
 
     data object NothingSent : FinderOutcome
+
+    // Even buffering would take longer than [MaxBufferSeconds].
+    data object TooSlow : FinderOutcome
 }
 
 /**
  * Finds the link to play: one of the highest resolution remembered as proven (when [trustMemory]), else races the
  * best ranked links of the highest resolution (joined by the next one's best two when it has fewer than [RaceSize]),
- * and the next resolution's when none passes, at most [MaxRaces] times. With no link passing, the best that sent
- * anything: it still played alone in 15 of the 19 such cases of the overnight replay, once it no longer shared the
- * line.
+ * and the next resolution's when none passes, at most [MaxRaces] times. The winner reads on for [prebufferSeconds]
+ * of video, parked for later, when asked.
+ *
+ * With no link passing, the fastest one that sent anything buffers alone, reported to [onBuffering] every second,
+ * until it holds what it needs for no stall at its own rate (or [prebufferSeconds], whichever is more) or [playNow]
+ * says so; when that would take longer than [MaxBufferSeconds], nothing plays.
  */
 internal suspend fun findBestLink(
     rungs: List<List<LinkProbeTarget>>,
@@ -187,13 +239,16 @@ internal suspend fun findBestLink(
     episode: EpisodeKey?,
     // The running race's readings, every second.
     onReadings: (List<LinkReading>) -> Unit,
+    onBuffering: (BufferProgress) -> Unit = {},
+    playNow: () -> Boolean = { false },
     trustMemory: Boolean = true,
     prebufferSeconds: Int = 0,
     probe: suspend (
         targets: List<LinkProbeTarget>,
+        windowMs: Long,
+        aheadSeconds: Int,
         onReadings: (List<LinkReading>) -> Unit,
-        keep: (List<LinkReading>) -> LinkReading?,
-        prebufferSeconds: Int,
+        keep: (List<LinkReading>) -> Keep?,
     ) -> List<LinkReading> = LinkProbe::probe,
 ): FinderOutcome {
     fun remembered(targets: List<LinkProbeTarget>): FinderOutcome? =
@@ -201,31 +256,46 @@ internal suspend fun findBestLink(
 
     remembered(rungs.firstOrNull().orEmpty())?.let { return it }
     val all = mutableListOf<LinkReading>()
-    val probed = HashSet<String>()
+    val raceSizes = HashMap<String, Int>()
     repeat(MaxRaces) {
-        val race = nextRace(rungs, probed)
+        val race = nextRace(rungs, raceSizes.keys)
         if (race.isEmpty()) return@repeat
-        probed += race.map { it.infoHash }
-        var outcome: FinderOutcome? = null
-        val readings = probe(
-            race,
-            onReadings,
-            { readings ->
-                pickPassing(readings, episode)?.also { picked ->
-                    outcome = FinderOutcome.Found(picked, slow = false, farBelow = false)
-                }
-            },
-            prebufferSeconds,
-        )
+        race.forEach { raceSizes[it.infoHash] = race.size }
+        var found: LinkReading? = null
+        val readings = probe(race, ProbeWindowMs, prebufferSeconds, onReadings) { readings ->
+            pickPassing(readings, episode)?.let { picked ->
+                found = picked
+                Keep(picked, park = prebufferSeconds > 0) { held, _ -> held < picked.target.videoBytes(prebufferSeconds) }
+            }
+        }
         all += readings
         memory.remember(readings)
-        outcome?.let { return it }
+        found?.let { return FinderOutcome.Found(it, buffered = false) }
         if (readings.all { it.verdict == LinkVerdict.OFFLINE }) return FinderOutcome.Offline
         remembered(rungs.drop(1).flatten())?.let { return it }
     }
     val fallback = bestLink(trustedFirst(all)) ?: return FinderOutcome.NothingSent
-    val estimatedAlone = fallback.sustainedBitsPerSecond / RaceShare
-    return FinderOutcome.Found(fallback, slow = true, farBelow = estimatedAlone < fallback.target.neededBitsPerSecond)
+    val target = fallback.target
+    // Alone, it reads faster by about the share of the line it got in its race.
+    val aloneEstimate = fallback.bitsPerSecond / raceShare(raceSizes.getValue(target.infoHash))
+    val estimate = BufferProgress(target, fallback.heldBytes, target.noStallBytes(aloneEstimate), aloneEstimate)
+    if ((estimate.etaSeconds ?: Int.MAX_VALUE) > MaxBufferSeconds) return FinderOutcome.TooSlow
+    var kept: LinkReading? = null
+    var tooSlow = false
+    var seconds = 0
+    probe(listOf(target), 0, prebufferSeconds, {}) { readings ->
+        Keep(readings.first().also { kept = it }, park = prebufferSeconds > 0) { held, rate ->
+            seconds++
+            val needed = maxOf(target.noStallBytes(rate), target.videoBytes(prebufferSeconds))
+            val progress = BufferProgress(target, held, needed, rate)
+            onBuffering(progress)
+            // Its rate settles once its engine is in the swarm: the first window doesn't count.
+            tooSlow = seconds * 1000L >= ProbeWindowMs && (progress.etaSeconds ?: Int.MAX_VALUE) > MaxBufferSeconds
+            held < needed && !tooSlow && !playNow()
+        }
+    }
+    val buffered = kept ?: return FinderOutcome.NothingSent
+    return if (tooSlow) FinderOutcome.TooSlow else FinderOutcome.Found(buffered, buffered = true)
 }
 
 /** The readings of links whose name fits, unless all are doubtful. */
@@ -271,7 +341,10 @@ internal fun bestLinkRungs(
         }
         .filter { it.isNotEmpty() }
 
-/** How many bytes a probe needs at most: reading faster than [MarginCap] times the bitrate tells nothing more. */
+/**
+ * How many bytes a probe needs at most in its window: reading faster than [MarginCap] times the bitrate tells nothing
+ * more.
+ */
 internal fun LinkProbeTarget.probeBudgetBytes(windowMs: Long): Long =
     (neededBitsPerSecond / 8 * MarginCap * windowMs / 1000).toLong()
 
@@ -279,39 +352,33 @@ internal fun LinkProbeTarget.probeBudgetBytes(windowMs: Long): Long =
 internal fun LinkProbeTarget.videoBytes(seconds: Int): Long = (neededBitsPerSecond / 8 * seconds).toLong()
 
 /**
+ * The share of its own rate a link gets while racing [raceSize] links: three at once each saw a median of a quarter
+ * (p25 10 %, p75 48 %, 2026-11-16). Per-size factors replace the one figure once they are measured.
+ */
+internal fun raceShare(raceSize: Int): Double = if (raceSize <= 1) 1.0 else RaceShare
+
+/**
  * How long every race runs. It decides from the whole window, not from a fast first second: on the overnight probes,
  * 10 s picked a link that played for every title, while the first link proven picked faster but less surely.
  */
 internal const val ProbeWindowMs = 10_000L
 
-// Racing links share the line: three probes at once each saw a median of a quarter of their own rate (p25 10 %,
-// p75 48 %, 2026-11-16). A race rate is only compared with the others', never shown as a link's own speed.
-internal const val RaceShare = 0.25
+// The share of its own rate that a buffering link is counted on: see [noStallBytes].
+private const val BufferRateMargin = 0.8
 
+// Longer than this, the user would rather pick a link or wait for another time.
+internal const val MaxBufferSeconds = 10 * 60
+
+private const val RaceShare = 0.25
 private const val RaceSize = 3
 private const val FallbackRaceSize = 2
 private const val MaxRaces = 2
-private const val SmoothScore = 1.5
+// At this share of the bitrate or more, a passing link plays smoothly.
+private const val SmoothShare = 1.5
 internal const val MarginCap = 3.0
 private const val PassBufferSeconds = 5
-private const val SteadyStretchSamples = 3
 
 private fun bitsPerSecond(from: LinkProbeSample, to: LinkProbeSample): Double {
     val seconds = (to.elapsedMs - from.elapsedMs) / 1000.0
     return if (seconds <= 0) 0.0 else (to.receivedBytes - from.receivedBytes) * 8 / seconds
-}
-
-private fun lowerFifth(values: List<Double>): Double = values.sorted()[(ceil(values.size * 0.2).toInt() - 1).coerceAtLeast(0)]
-
-private fun peerFactor(deliveringPeers: Int): Double = when {
-    deliveringPeers <= 1 -> 0.5
-    deliveringPeers == 2 -> 0.8
-    else -> 1.0
-}
-
-private fun pieceFactor(pieceBytes: Long?): Double = when {
-    pieceBytes == null -> 1.0
-    pieceBytes >= 16L shl 20 -> 0.8
-    pieceBytes >= BigPieceBytes -> 0.9
-    else -> 1.0
 }

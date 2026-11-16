@@ -14,12 +14,11 @@ class BestLinkFinderTest {
     private val target = target("a", DebridStreamResolution.P2160)
 
     @Test
-    fun aSteadySwarmTwiceAsFastAsTheBitrateIsSmooth() {
-        val reading = read(target, samples(2.0, 2.0, 2.0, 2.0, 2.0, 2.0), pieceBytes = 4L shl 20)
+    fun aLinkReadingTwiceTheBitrateIsSmooth() {
+        val reading = read(target, samples(2.0, 2.0, 2.0, 2.0, 2.0, 2.0))
 
         assertEquals(2_000L, reading.firstByteMs)
-        assertEquals(16_000_000.0, reading.sustainedBitsPerSecond, 1.0)
-        assertEquals(2.0, reading.score, 0.01)
+        assertEquals(16_000_000.0, reading.bitsPerSecond, 1.0)
         assertTrue(reading.passes)
         assertEquals(LinkVerdict.SMOOTH, reading.verdict)
     }
@@ -41,26 +40,39 @@ class BestLinkFinderTest {
     }
 
     @Test
-    fun burstsWithTheSameAverageScoreLowerThanASteadyRate() {
-        val bursty = read(target, samples(5.0, 0.0, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0))
-        val steady = read(target, samples(1.25, 1.25, 1.25, 1.25, 1.25, 1.25, 1.25, 1.25))
+    fun theVideoHeldOrReadAheadLowersThePassBar() {
+        // 0.98 of the bitrate: 9 s held of 2400 s want 0.996 of it; 120 s read ahead before playing want 0.95.
+        val nearly = samples(*DoubleArray(9) { 0.98 })
 
-        assertEquals(steady.sustainedBitsPerSecond, bursty.sustainedBitsPerSecond, 1.0)
-        assertTrue(bursty.score < steady.score)
+        assertFalse(read(target, nearly).passes)
+        assertTrue(readLinkProbe(target, nearly, null, emptyMap(), finished = true, aheadSeconds = 120).passes)
     }
 
     @Test
-    fun aSingleSendingPeerAndBigPiecesLowerTheScore() {
-        val many = read(target, samples(2.0, 2.0, 2.0, 2.0), pieceBytes = 1L shl 20)
-        val one = read(target, samples(2.0, 2.0, 2.0, 2.0, peers = 1), pieceBytes = 16L shl 20)
-
-        assertEquals(2.0, many.score, 0.01)
-        assertEquals(2.0 * 0.5 * 0.8, one.score, 0.01)
+    fun theNoStallShareIsOneLessTheHeldPartOfTheRuntime() {
+        assertEquals(1.0, noStallShare(heldSeconds = 0.0, runtimeSeconds = 2400.0), 1e-9)
+        assertEquals(0.95, noStallShare(heldSeconds = 120.0, runtimeSeconds = 2400.0), 1e-9)
+        assertEquals(0.0, noStallShare(heldSeconds = 3000.0, runtimeSeconds = 2400.0), 1e-9)
+        // An unknown runtime asks for the full bitrate.
+        assertEquals(1.0, noStallShare(heldSeconds = 120.0, runtimeSeconds = 0.0), 1e-9)
     }
 
     @Test
-    fun theMarginStopsCountingAtTheCap() {
-        assertEquals(MarginCap, read(target, samples(20.0, 20.0, 20.0, 20.0)).score, 0.01)
+    fun theBytesToHoldForNoStallCountOnFourFifthsOfTheRate() {
+        // At the bitrate, counted as 0.8 of it: a fifth of the 2400 s runtime, 480 s of 1 MB/s video.
+        assertEquals(480_000_000L, target.noStallBytes(8_000_000.0))
+        assertEquals(2_400_000_000L, target.noStallBytes(0.0))
+        // Fast enough: the 5 s a start needs anyway.
+        assertEquals(5_000_000L, target.noStallBytes(10_000_000.0))
+    }
+
+    @Test
+    fun aRaceShowsPassingLinksFirstThenByTheRateShown() {
+        val passingSlower = read(target("p"), samples(1.2, 1.2, 1.2, 1.2, 1.2, 1.2))
+        val fastButShort = read(target("f"), samples(4.0))
+        val slowest = read(target("s"), samples(0.2, 0.2, 0.2))
+
+        assertEquals(listOf(passingSlower, fastButShort, slowest), raceOrder(listOf(slowest, fastButShort, passingSlower)))
     }
 
     @Test
@@ -81,9 +93,9 @@ class BestLinkFinderTest {
     }
 
     @Test
-    fun theBestLinkIsTheHighestScoreAndTheEarlierOneOnATie() {
-        val first = read(target, samples(20.0, 20.0, 20.0))
-        val second = read(target("b"), samples(30.0, 30.0, 30.0))
+    fun theBestLinkIsTheFastestAndTheEarlierOneOnATie() {
+        val first = read(target, samples(3.0, 3.0, 3.0))
+        val second = read(target("b"), samples(3.0, 3.0, 3.0))
         val slow = read(target("c"), samples(0.5, 0.5, 0.5))
 
         assertEquals(first, bestLink(listOf(slow, first, second)))
@@ -144,36 +156,81 @@ class BestLinkFinderTest {
     @Test
     fun aPassingLinkPlaysAndIsRememberedAsProven() = runTest {
         val memory = memory()
-        val probed = mutableListOf<List<LinkProbeTarget>>()
-        val outcome = findBestLink(listOf(listOf(target)), memory, null, {}, probe = fakeProbe(probed) { passing(it) })
+        val probe = FakeProbe { passing(it) }
+        val outcome = findBestLink(listOf(listOf(target)), memory, null, {}, probe = probe::probe)
 
-        assertEquals(FinderOutcome.Found(passing(target), slow = false, farBelow = false), outcome)
+        assertEquals(FinderOutcome.Found(passing(target), buffered = false), outcome)
         assertTrue(memory.isProven(target.infoHash))
-        assertEquals(1, probed.size)
+        assertEquals(1, probe.probed.size)
     }
 
     @Test
     fun withNoPassingLinkTheNextResolutionRacesAndALinkThatPassesThereWins() = runTest {
         val uhd = List(3) { target("u$it", DebridStreamResolution.P2160) }
         val hd = List(3) { target("h$it", DebridStreamResolution.P1080) }
-        val probed = mutableListOf<List<LinkProbeTarget>>()
-        val outcome = findBestLink(listOf(uhd, hd), memory(), null, {}, probe = fakeProbe(probed) {
-            if (it.resolution == DebridStreamResolution.P1080) passing(it) else slow(it, 0.5)
-        })
+        val probe = FakeProbe { if (it.resolution == DebridStreamResolution.P1080) passing(it) else slow(it, 0.5) }
+        val outcome = findBestLink(listOf(uhd, hd), memory(), null, {}, probe = probe::probe)
 
-        assertEquals(listOf(uhd, hd), probed)
+        assertEquals(listOf(uhd, hd), probe.probed)
         assertIs<FinderOutcome.Found>(outcome)
         assertEquals(hd[0], outcome.reading.target)
-        assertFalse(outcome.slow)
+        assertFalse(outcome.buffered)
     }
 
     @Test
-    fun withLinksSendingButNonePassingTheBestPlaysWithANoteThatSaysHowFarBelowItIs() = runTest {
-        val barely = findBestLink(listOf(listOf(target)), memory(), null, {}, probe = fakeProbe { slow(it, 0.6) })
-        val farBelow = findBestLink(listOf(listOf(target)), memory(), null, {}, probe = fakeProbe { slow(it, 0.1) })
+    fun withNoLinkPassingTheFastestBuffersAloneUntilItHoldsWhatItNeedsForNoStall() = runTest {
+        val progress = mutableListOf<BufferProgress>()
+        val probe = FakeProbe(soloBitsPerSecond = 0.9 * 8_000_000) { slow(it, 0.6) }
 
-        assertEquals(FinderOutcome.Found(slow(target, 0.6), slow = true, farBelow = false), barely)
-        assertEquals(FinderOutcome.Found(slow(target, 0.1), slow = true, farBelow = true), farBelow)
+        val outcome = findBestLink(listOf(listOf(short)), memory(), null, {}, onBuffering = { progress += it }, probe = probe::probe)
+
+        assertIs<FinderOutcome.Found>(outcome)
+        assertTrue(outcome.buffered)
+        assertEquals(listOf(listOf(short), listOf(short)), probe.probed)
+        // 0.9 of the bitrate, counted as 0.72: 28 % of the 600 s runtime held first.
+        assertEquals(168_000_000.0, progress.last().neededBytes.toDouble(), 1.0)
+        assertTrue(progress.last().heldBytes >= progress.last().neededBytes)
+        assertEquals(progress.size, probe.readOnCalls)
+    }
+
+    @Test
+    fun playNowEndsTheBufferingAtOnce() = runTest {
+        var calls = 0
+        val probe = FakeProbe(soloBitsPerSecond = 0.9 * 8_000_000) { slow(it, 0.6) }
+
+        val outcome = findBestLink(listOf(listOf(short)), memory(), null, {}, onBuffering = { calls++ }, playNow = { calls >= 3 }, probe = probe::probe)
+
+        assertIs<FinderOutcome.Found>(outcome)
+        assertEquals(3, probe.readOnCalls)
+    }
+
+    @Test
+    fun bufferingThatWouldTakeOverTenMinutesStopsAfterItsFirstWindow() = runTest {
+        val probe = FakeProbe(soloBitsPerSecond = 0.05 * 8_000_000) { slow(it, 0.6) }
+
+        assertEquals(FinderOutcome.TooSlow, findBestLink(listOf(listOf(short)), memory(), null, {}, probe = probe::probe))
+        assertEquals(10, probe.readOnCalls)
+    }
+
+    @Test
+    fun aRaceRateTooLowEvenForItsShareOfTheLineDoesNotStartBuffering() = runTest {
+        // 1 % of the bitrate in a race of three: alone about 4 %, over 10 minutes to buffer.
+        val race = listOf(short, target("b"), target("c"))
+        val probe = FakeProbe(soloBitsPerSecond = 8_000_000.0) { slow(it, 0.01) }
+
+        assertEquals(FinderOutcome.TooSlow, findBestLink(listOf(race), memory(), null, {}, probe = probe::probe))
+        assertEquals(listOf(race), probe.probed)
+    }
+
+    @Test
+    fun aNextEpisodeWinnerReadsAheadAndIsParked() = runTest {
+        val probe = FakeProbe(soloBitsPerSecond = 16_000_000.0) { passing(it) }
+
+        findBestLink(listOf(listOf(target)), memory(), null, {}, prebufferSeconds = 120, probe = probe::probe)
+
+        val kept = probe.kept.single()
+        assertTrue(kept.park)
+        assertTrue(probe.lastHeld >= target.videoBytes(120))
     }
 
     @Test
@@ -183,13 +240,13 @@ class BestLinkFinderTest {
             readLinkProbe(it, List(10) { s -> LinkProbeSample((s + 1) * 1_000L, 0, 0, 0, 2) }, null, emptyMap(), true)
         }
 
-        assertEquals(FinderOutcome.NothingSent, findBestLink(listOf(listOf(target)), memory, null, {}, probe = fakeProbe(reading = silent)))
+        assertEquals(FinderOutcome.NothingSent, findBestLink(listOf(listOf(target)), memory, null, {}, probe = FakeProbe(reading = silent)::probe))
         assertTrue(memory.isDead(target.infoHash))
     }
 
     @Test
     fun withoutNetworkTheFinderStopsAfterOneRace() = runTest {
-        val probed = mutableListOf<List<LinkProbeTarget>>()
+        var probed: List<List<LinkProbeTarget>> = emptyList()
         val offline = { it: LinkProbeTarget ->
             readLinkProbe(it, List(8) { s -> LinkProbeSample((s + 1) * 1_000L, 0, 0, 0, 0) }, null, emptyMap(), true)
         }
@@ -198,7 +255,7 @@ class BestLinkFinderTest {
             memory(),
             null,
             {},
-            probe = fakeProbe(probed, offline),
+            probe = FakeProbe(reading = offline).also { probed = it.probed }::probe,
         )
 
         assertEquals(FinderOutcome.Offline, outcome)
@@ -209,15 +266,12 @@ class BestLinkFinderTest {
     fun aLinkRememberedAsProvenPlaysWithoutARaceUnlessTheMemoryIsToBeChecked() = runTest {
         val memory = memory()
         memory.prove(target.infoHash)
-        val probed = mutableListOf<List<LinkProbeTarget>>()
+        val probe = FakeProbe { passing(it) }
 
-        assertEquals(
-            FinderOutcome.Remembered(target),
-            findBestLink(listOf(listOf(target)), memory, null, {}, probe = fakeProbe(probed) { passing(it) }),
-        )
-        assertTrue(probed.isEmpty())
-        findBestLink(listOf(listOf(target)), memory, null, {}, trustMemory = false, probe = fakeProbe(probed) { passing(it) })
-        assertEquals(1, probed.size)
+        assertEquals(FinderOutcome.Remembered(target), findBestLink(listOf(listOf(target)), memory, null, {}, probe = probe::probe))
+        assertTrue(probe.probed.isEmpty())
+        findBestLink(listOf(listOf(target)), memory, null, {}, trustMemory = false, probe = probe::probe)
+        assertEquals(1, probe.probed.size)
     }
 
     @Test
@@ -264,17 +318,39 @@ class BestLinkFinderTest {
             .getValue(DebridStreamResolution.P1080).map { it.stream })
     }
 
-    private fun fakeProbe(
-        probed: MutableList<List<LinkProbeTarget>> = mutableListOf(),
-        reading: (LinkProbeTarget) -> LinkReading,
-    ): suspend (List<LinkProbeTarget>, (List<LinkReading>) -> Unit, (List<LinkReading>) -> LinkReading?, Int) -> List<LinkReading> =
-        { targets, onReadings, keep, _ ->
+    // Plays each race back with [reading]; a kept link reads on at [soloBitsPerSecond], asked before every second.
+    private class FakeProbe(
+        private val soloBitsPerSecond: Double = 0.0,
+        private val reading: (LinkProbeTarget) -> LinkReading,
+    ) {
+        val probed = mutableListOf<List<LinkProbeTarget>>()
+        val kept = mutableListOf<Keep>()
+        var readOnCalls = 0
+        var lastHeld = 0L
+
+        suspend fun probe(
+            targets: List<LinkProbeTarget>,
+            windowMs: Long,
+            aheadSeconds: Int,
+            onReadings: (List<LinkReading>) -> Unit,
+            keep: (List<LinkReading>) -> Keep?,
+        ): List<LinkReading> {
             probed += targets
-            targets.map(reading).also { readings ->
-                onReadings(readings)
-                keep(readings)
+            val readings = targets.map(reading)
+            onReadings(readings)
+            keep(readings)?.let { chosen ->
+                kept += chosen
+                var held = chosen.reading.heldBytes
+                while (true) {
+                    readOnCalls++
+                    if (!chosen.readOn(held, soloBitsPerSecond)) break
+                    held += (soloBitsPerSecond / 8).toLong()
+                }
+                lastHeld = held
             }
+            return readings
         }
+    }
 
     private fun passing(target: LinkProbeTarget) = read(target, samples(2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0))
 
@@ -304,6 +380,15 @@ class BestLinkFinderTest {
 
     private fun seasonFiles(episodes: IntRange) =
         episodes.associate { EpisodeKey(1, it) to EpisodeFile(it - 1, "Show.S01E${it.toString().padStart(2, '0')}.mkv") }
+
+    // 10 minutes of 1 MB/s video.
+    private val short = LinkProbeTarget(
+        stream = StreamItem(name = "Torrentio\nshort", addonName = "Torrentio", addonId = "addon:torrentio"),
+        infoHash = "e".repeat(40),
+        resolution = DebridStreamResolution.P1080,
+        sizeBytes = 600_000_000,
+        neededBitsPerSecond = 8_000_000.0,
+    )
 
     private fun target(id: String, resolution: DebridStreamResolution = DebridStreamResolution.P2160) = LinkProbeTarget(
         stream = StreamItem(name = "Torrentio\n$id", addonName = "Torrentio", addonId = "addon:torrentio"),

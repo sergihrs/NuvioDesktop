@@ -693,6 +693,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
         Box(modifier = panelModifier) {
             RenderPlayerModals(displayedPositionMs = displayedPositionMs)
         }
+        NextEpisodeBufferingOverlay()
         if (!isDesktop) {
             RenderParty(runtime = runtime)
         }

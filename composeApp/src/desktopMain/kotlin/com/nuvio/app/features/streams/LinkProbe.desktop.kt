@@ -9,10 +9,11 @@ internal actual object LinkProbe {
 
     actual suspend fun probe(
         targets: List<LinkProbeTarget>,
+        windowMs: Long,
+        aheadSeconds: Int,
         onReadings: (List<LinkReading>) -> Unit,
-        keep: (List<LinkReading>) -> LinkReading?,
-        prebufferSeconds: Int,
-    ): List<LinkReading> = P2pLinkProbe.probe(targets, onReadings, keep, prebufferSeconds)
+        keep: (List<LinkReading>) -> Keep?,
+    ): List<LinkReading> = P2pLinkProbe.probe(targets, windowMs, aheadSeconds, onReadings, keep)
 
     actual suspend fun adoptPrepared(infoHash: String): Boolean = P2pLinkProbe.adoptPrepared(infoHash)
 

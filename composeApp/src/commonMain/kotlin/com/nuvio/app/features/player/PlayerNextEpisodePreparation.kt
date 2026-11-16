@@ -1,5 +1,12 @@
 package com.nuvio.app.features.player
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.details.runtimeMinutes
 import com.nuvio.app.features.downloads.DownloadsRepository
@@ -7,15 +14,18 @@ import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.P2pStreamingEngine
 import com.nuvio.app.features.p2p.P2pStreamingState
 import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
+import com.nuvio.app.features.streams.BufferProgress
 import com.nuvio.app.features.streams.EpisodeKey
 import com.nuvio.app.features.streams.ExpectedRelease
 import com.nuvio.app.features.streams.FilenameEpisodeMatcher
 import com.nuvio.app.features.streams.FinderOutcome
+import com.nuvio.app.features.streams.LinkBuffering
 import com.nuvio.app.features.streams.LinkProbe
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.bestLinkRungs
 import com.nuvio.app.features.streams.findBestLink
 import com.nuvio.app.features.streams.linkMemory
+import com.nuvio.app.features.streams.noStallShare
 import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -25,13 +35,17 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** The next episode's link, found while this one plays, and pre-buffered unless it is this episode's own torrent. */
 internal data class PreparedNextEpisode(val videoId: String, val stream: StreamItem)
 
+/** The next episode's link buffering for no stall, as none was fast enough. */
+internal data class NextEpisodeBuffering(val videoId: String, val progress: BufferProgress)
+
 /**
  * Prepares the next episode's link [PrepareLeadMs] before the credits (where the skip data puts them, else
- * [FallbackCreditsMs] before the end), so the next episode starts at once even when the credits are skipped. A pack
- * that holds it and just played this episode well needs nothing more. Otherwise its links race as on the stream
- * screen, and the winner reads [PrebufferSeconds] of video ahead; that also checks a link remembered as proven, which
- * may have degraded. A torrent stream of this episode still downloading is left the line until the credits, so the
- * preparation never stalls it.
+ * [FallbackCreditsMs] before the end), so the next episode starts at once even when the credits are skipped. This
+ * episode's own torrent, when it holds the next one, is judged by what the player reads from it: its engine is
+ * already in the swarm. The other links race as on the stream screen, for a pass bar that counts the
+ * [PrebufferSeconds] of video the winner then reads ahead; that also checks a link remembered as proven, which may
+ * have degraded. With no link passing, the fastest one buffers on until it plays without a stall. A torrent stream
+ * of this episode still downloading is left the line until the credits, so the preparation never stalls it.
  */
 internal fun PlayerScreenRuntime.maybePrepareNextEpisode() {
     if (!LinkProbe.isAvailable || nextEpisodePreparedFor == activePlaybackKey) return
@@ -49,33 +63,33 @@ internal fun PlayerScreenRuntime.maybePrepareNextEpisode() {
     // A downloaded next episode plays from the disk.
     if (DownloadsRepository.findPlayableDownload(parentMetaId, next.season, next.episode, next.videoId) != null) return
     preparedNextEpisode = null
+    nextEpisodePlayNow = false
     val currentHash = activeTorrentInfoHash
-    val showTitle = title
+    val expected = ExpectedRelease(title, playerMeta?.originalTitle, season = next.season, episode = next.episode)
     nextEpisodePreparationJob?.cancel()
     nextEpisodePreparationJob = scope.launch {
-        if (currentHash != null) {
-            withTimeoutOrNull((creditsStartMs - playbackSnapshot.positionMs).coerceAtLeast(0L)) {
-                P2pStreamingEngine.state.first { it !is P2pStreamingState.Streaming || it.totalProgress >= DownloadedProgress }
+        try {
+            if (currentHash != null) {
+                withTimeoutOrNull((creditsStartMs - playbackSnapshot.positionMs).coerceAtLeast(0L)) {
+                    P2pStreamingEngine.state.first { it !is P2pStreamingState.Streaming || it.totalProgress >= DownloadedProgress }
+                }
             }
+            preparedNextEpisode = prepare(episode, currentHash, expected)?.let { PreparedNextEpisode(episode.id, it) }
+        } finally {
+            nextEpisodeBuffering = null
         }
-        preparedNextEpisode = prepare(episode, currentHash, showTitle)?.let { PreparedNextEpisode(episode.id, it) }
+        // "Next episode" came while it buffered: it plays now, or the usual search takes over.
+        if (showNextEpisodeBuffering) {
+            showNextEpisodeBuffering = false
+            playNextEpisode()
+        }
     }
 }
 
-private suspend fun PlayerScreenRuntime.prepare(episode: MetaVideo, currentHash: String?, showTitle: String): StreamItem? {
+private suspend fun PlayerScreenRuntime.prepare(episode: MetaVideo, currentHash: String?, expected: ExpectedRelease): StreamItem? {
     val season = episode.season ?: return null
     val number = episode.episode ?: return null
     val key = EpisodeKey(season, number)
-    // This episode's own torrent holds the next one and delivered all of this one: it is proven again, and its
-    // engine is already in the swarm.
-    fun ownPack(stream: StreamItem?): StreamItem? {
-        val delivered = (P2pStreamingEngine.state.value as? P2pStreamingState.Streaming)
-            ?.let { it.totalProgress >= DownloadedProgress } == true
-        if (currentHash == null || stream?.p2pInfoHash != currentHash || !delivered) return null
-        linkMemory.prove(currentHash)
-        return stream
-    }
-    ownPack(linkMemory.packStream(parentMetaId, key))?.let { return it }
     PlayerStreamsRepository.loadEpisodeStreams(
         type = contentType ?: parentMetaType,
         videoId = episode.id,
@@ -85,28 +99,76 @@ private suspend fun PlayerScreenRuntime.prepare(episode: MetaVideo, currentHash:
     val streams = withTimeoutOrNull(StreamsWaitMs) {
         PlayerStreamsRepository.episodeStreamsState.first { !it.isAnyLoading && it.groups.isNotEmpty() }
     }?.groups?.flatMap { it.streams } ?: return null
-    ownPack(streams.firstOrNull { it.p2pInfoHash == currentHash && it.namesEpisode(key) })?.let { return it }
     val runtimeMinutes = playerMeta?.runtimeMinutes(season, number)
         ?: (playbackSnapshot.durationMs / 60_000L).toInt().takeIf { it > 0 }
-    val rungs = bestLinkRungs(streams, runtimeMinutes, ExpectedRelease(showTitle, season = season, episode = number), linkMemory)
+    val rungs = bestLinkRungs(streams, runtimeMinutes, expected, linkMemory)
+    rungs.flatten().firstOrNull { it.infoHash == currentHash && it.stream.namesEpisode(key) }?.let { own ->
+        val streaming = P2pStreamingEngine.state.value as? P2pStreamingState.Streaming
+        val keepsUp = streaming != null && (
+            streaming.totalProgress >= DownloadedProgress ||
+                streaming.downloadSpeed * 8 >= own.neededBitsPerSecond *
+                noStallShare(PrebufferSeconds.toDouble(), own.runtimeSeconds)
+            )
+        if (keepsUp) {
+            linkMemory.prove(own.infoHash)
+            return own.stream
+        }
+    }
     val outcome = findBestLink(
-        rungs = rungs,
+        rungs = rungs.map { rung -> rung.filter { it.infoHash != currentHash } }.filter { it.isNotEmpty() },
         memory = linkMemory,
         episode = key,
         onReadings = {},
+        onBuffering = { progress -> nextEpisodeBuffering = NextEpisodeBuffering(episode.id, progress) },
+        playNow = { nextEpisodePlayNow },
         trustMemory = false,
         prebufferSeconds = PrebufferSeconds,
     )
-    val found = (outcome as? FinderOutcome.Found)?.takeIf { !it.slow } ?: return null
+    val found = outcome as? FinderOutcome.Found ?: return null
     linkMemory.rememberPack(parentMetaId, found.reading)
     return found.reading.target.stream
+}
+
+/**
+ * Plays the prepared next episode, or waits for it while it still buffers; false when nothing is prepared for
+ * [episode].
+ */
+internal fun PlayerScreenRuntime.playOrAwaitPreparedNextEpisode(episode: MetaVideo, automatic: Boolean): Boolean {
+    if (nextEpisodeBuffering?.videoId == episode.id) {
+        showNextEpisodeBuffering = true
+        return true
+    }
+    return playPreparedNextEpisode(episode, automatic)
+}
+
+/** Over the player while the next episode's link buffers, once "Next episode" came. */
+@Composable
+internal fun PlayerScreenRuntime.NextEpisodeBufferingOverlay() {
+    val buffering = nextEpisodeBuffering?.takeIf { showNextEpisodeBuffering } ?: return
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        LinkBuffering(
+            progress = buffering.progress,
+            onPlayNow = { nextEpisodePlayNow = true },
+            onChoose = {
+                nextEpisodePreparationJob?.cancel()
+                showNextEpisodeBuffering = false
+                playerMetaVideos.firstOrNull { it.id == buffering.videoId }?.let { episode ->
+                    episodeStreamsPanelState = EpisodeStreamsPanelState(showStreams = true, selectedEpisode = episode)
+                    showEpisodesPanel = true
+                }
+            },
+        )
+    }
 }
 
 /**
  * Plays the prepared next episode, handing its pre-buffered pieces to the stream engine first; after the usual
  * countdown when it plays [automatic]ally. False when nothing was prepared for [episode].
  */
-internal fun PlayerScreenRuntime.playPreparedNextEpisode(episode: MetaVideo, automatic: Boolean): Boolean {
+private fun PlayerScreenRuntime.playPreparedNextEpisode(episode: MetaVideo, automatic: Boolean): Boolean {
     val prepared = preparedNextEpisode?.takeIf { it.videoId == episode.id } ?: return false
     preparedNextEpisode = null
     val stream = prepared.stream
