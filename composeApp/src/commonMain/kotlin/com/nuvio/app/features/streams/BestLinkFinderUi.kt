@@ -252,19 +252,27 @@ private fun bufferedText(progress: BufferProgress): String = stringResource(
     progress.bitsPerSecond.megabits(),
 )
 
-@Composable
-private fun etaText(progress: BufferProgress): String? = progress.etaSeconds?.let { eta ->
-    stringResource(Res.string.streams_best_link_eta, "${eta / 60}:${(eta % 60).toString().padStart(2, '0')}")
-}
+private fun Int.minutesSeconds(): String = "${this / 60}:${(this % 60).toString().padStart(2, '0')}"
 
-/** One line for a player whose own controls show the next episode: what its link is doing while it is awaited. */
 @Composable
-internal fun linkWaitStatus(progress: BufferProgress?): String =
-    if (progress == null) {
-        stringResource(Res.string.streams_best_link_preparing)
-    } else {
-        listOfNotNull(bufferedText(progress), etaText(progress)).joinToString(" · ")
-    }
+private fun etaText(progress: BufferProgress): String? =
+    progress.etaSeconds?.let { stringResource(Res.string.streams_best_link_eta, it.minutesSeconds()) }
+
+/**
+ * One short line for a player whose own controls show the next episode, in a card about 30 characters wide: what
+ * its link is doing while it is awaited.
+ */
+@Composable
+internal fun linkWaitStatus(progress: BufferProgress?): String = when {
+    progress == null -> stringResource(Res.string.streams_best_link_preparing)
+    else -> stringResource(
+        Res.string.streams_best_link_buffered_short,
+        progress.heldBytes.megabytes(),
+        progress.neededBytes.megabytes(),
+        progress.etaSeconds?.let { stringResource(Res.string.streams_best_link_left, it.minutesSeconds()) }
+            ?: progress.bitsPerSecond.megabits(),
+    )
+}
 
 /** The next episode's link is still being raced; it plays once found. */
 @Composable

@@ -1859,6 +1859,8 @@
     <string name="streams_best_link_buffering">Buffering so it plays without stalls</string>
     <string name="streams_best_link_buffered">%1$s / %2$s MB · %3$d% · %4$s</string>
     <string name="streams_best_link_eta">About %1$s left</string>
+    <string name="streams_best_link_buffered_short">%1$s / %2$s MB · %3$s</string>
+    <string name="streams_best_link_left">%1$s left</string>
     <string name="streams_best_link_play_now">Play now</string>
     <string name="streams_best_link_preparing">Finding the next episode's link…</string>
     <string name="streams_refresh">Refresh streams</string>
