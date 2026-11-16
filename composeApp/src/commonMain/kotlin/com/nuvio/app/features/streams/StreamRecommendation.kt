@@ -12,6 +12,9 @@ import kotlin.math.floor
 /** The runtime in minutes of what the stream list is for, which tells how well each stream is compressed. */
 internal val LocalStreamRuntimeMinutes = compositionLocalOf<Int?> { null }
 
+/** What the stream list is for, which tells a stream named for something else. */
+internal val LocalExpectedRelease = compositionLocalOf<ExpectedRelease?> { null }
+
 /** A stream list with each resolution's recommended stream moved to the top of that resolution's streams. */
 internal data class StreamRecommendation(
     val streams: List<StreamItem>,
@@ -23,15 +26,18 @@ internal data class StreamRecommendation(
  * with far fewer seeders than the list's usual ones are left out, and so are encodes too starved for their resolution;
  * of the rest, the smallest one about as well seeded as the best, a remux-sized one only when nothing else is left.
  * The audio and subtitles are left to the swarm: names rarely tell them, and a well-seeded release usually has the
- * expected ones. Only streams [among] accepts can be recommended. Nothing is recommended without [runtimeMinutes],
- * nor for a resolution where no stream qualifies.
+ * expected ones. Streams whose names point at something else than [expected] come after all others, and torrents
+ * whose [pieceBytes] are known to be big after the others as well seeded. Only streams [among] accepts can be
+ * recommended. Nothing is recommended without [runtimeMinutes], nor for a resolution where no stream qualifies.
  */
 internal fun recommendStreams(
     streams: List<StreamItem>,
     runtimeMinutes: Int?,
+    expected: ExpectedRelease? = null,
+    pieceBytes: (infoHash: String) -> Long? = { null },
     among: (StreamItem) -> Boolean = { true },
 ): StreamRecommendation {
-    val ranking = ranking(streams, runtimeMinutes, among)
+    val ranking = ranking(streams, runtimeMinutes, expected, pieceBytes, among)
     val picks = ranking?.byResolution?.mapValues { (_, ranked) -> ranked.first().stream }
     if (picks.isNullOrEmpty()) return StreamRecommendation(streams, emptySet())
 
@@ -54,8 +60,10 @@ internal fun recommendStreams(
 internal fun rankStreams(
     streams: List<StreamItem>,
     runtimeMinutes: Int?,
-    among: (StreamItem) -> Boolean = { true },
-): Map<DebridStreamResolution, List<RankedStream>> = ranking(streams, runtimeMinutes, among)?.byResolution.orEmpty()
+    expected: ExpectedRelease? = null,
+    pieceBytes: (infoHash: String) -> Long? = { null },
+): Map<DebridStreamResolution, List<RankedStream>> =
+    ranking(streams, runtimeMinutes, expected, pieceBytes) { true }?.byResolution.orEmpty()
 
 private class Ranking(
     val facts: Map<StreamItem, DebridStreamFacts>,
@@ -65,6 +73,8 @@ private class Ranking(
 private fun ranking(
     streams: List<StreamItem>,
     runtimeMinutes: Int?,
+    expected: ExpectedRelease?,
+    pieceBytes: (infoHash: String) -> Long?,
     among: (StreamItem) -> Boolean,
 ): Ranking? {
     if (runtimeMinutes == null || runtimeMinutes <= 0) return null
@@ -72,9 +82,18 @@ private fun ranking(
     if (seeders.isEmpty()) return null
     val minSeeders = minSeeders(seeders)
     val facts = streams.associateWith { DebridStreamMetadata.facts(it, DebridStreamPreferences()) }
+    val titleCheck = expected?.let { ReleaseTitleCheck(it, streams) }
     val byResolution = streams
         .filter(among)
-        .mapNotNull { stream -> RankedStream.of(stream, facts.getValue(stream), runtimeMinutes) }
+        .mapNotNull { stream ->
+            RankedStream.of(
+                stream = stream,
+                facts = facts.getValue(stream),
+                runtimeMinutes = runtimeMinutes,
+                doubtful = titleCheck?.isDoubtful(stream) == true,
+                bigPieces = stream.p2pInfoHash?.let(pieceBytes)?.let { it >= BigPieceBytes } == true,
+            )
+        }
         .filter { it.seeders >= minSeeders }
         .groupBy { it.resolution }
         .mapValues { (_, candidates) -> rank(candidates) }
@@ -100,10 +119,15 @@ private fun upperQuartile(sorted: List<Int>): Double {
 }
 
 /**
- * Smallest first among the streams with at least half the best one's seeders, then the rest by seeders; bloated ones
- * only after all others.
+ * Smallest first among the streams with at least half the best one's seeders, those with big pieces last among them,
+ * then the rest by seeders; bloated ones only after all others, and doubtful ones after those.
  */
 private fun rank(candidates: List<RankedStream>): List<RankedStream> {
+    val (doubtful, trusted) = candidates.partition { it.doubtful }
+    return rankTrusted(trusted) + rankTrusted(doubtful)
+}
+
+private fun rankTrusted(candidates: List<RankedStream>): List<RankedStream> {
     val (bloated, preferred) = candidates.partition { it.bloated }
     return rankBySize(preferred) + rankBySize(bloated)
 }
@@ -112,9 +136,15 @@ private fun rankBySize(candidates: List<RankedStream>): List<RankedStream> {
     if (candidates.isEmpty()) return candidates
     val mostSeeders = candidates.maxOf { it.seeders }
     val (wellSeeded, thinner) = candidates.partition { it.seeders * 2 >= mostSeeders }
-    return wellSeeded.sortedWith(compareBy<RankedStream> { it.size }.thenByDescending { it.seeders }) +
-        thinner.sortedByDescending { it.seeders }
+    return wellSeeded.sortedWith(
+        compareBy<RankedStream> { it.bigPieces }.thenBy { it.size }.thenByDescending { it.seeders },
+    ) + thinner.sortedByDescending { it.seeders }
 }
+
+// Pieces this big hold the playable start back until each one is whole: of the probed links of 53 titles, those with
+// pieces of 8 MiB or more played well 54 % of the time, those with 2 to 8 MiB 78 %. Addons don't state the piece
+// size, so only a torrent probed or played before is known to have them.
+internal const val BigPieceBytes = 8L shl 20
 
 /**
  * A stream that can be recommended: it states its seeders and size, and is a sound encode of a known resolution.
@@ -127,9 +157,17 @@ internal class RankedStream private constructor(
     val size: Long,
     val bitsPerSecond: Double,
     val bloated: Boolean,
+    val doubtful: Boolean,
+    val bigPieces: Boolean,
 ) {
     companion object {
-        fun of(stream: StreamItem, facts: DebridStreamFacts, runtimeMinutes: Int): RankedStream? {
+        fun of(
+            stream: StreamItem,
+            facts: DebridStreamFacts,
+            runtimeMinutes: Int,
+            doubtful: Boolean,
+            bigPieces: Boolean,
+        ): RankedStream? {
             val seeders = stream.statedSeeders() ?: return null
             val size = facts.size ?: stream.statedSize() ?: return null
             val (starved, remux) = bitrateLimits[facts.resolution] ?: return null
@@ -144,6 +182,8 @@ internal class RankedStream private constructor(
                 size,
                 bitsPerSecond,
                 bloated = h264Equivalent > remux,
+                doubtful = doubtful,
+                bigPieces = bigPieces,
             )
         }
 
