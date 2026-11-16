@@ -1,26 +1,26 @@
 package com.nuvio.app.features.streams
 
+import com.nuvio.app.core.storage.DesktopStorage
 import com.nuvio.app.features.p2p.P2pLinkProbe
-import com.nuvio.app.features.p2p.P2pStreamingEngine
-import com.nuvio.app.features.p2p.TrackerScrape
 
 internal actual object LinkProbe {
     actual val isAvailable: Boolean = true
-
-    // Prototype switch between the finder's designs: NUVIO_BEST_LINK_STYLE=card|cover|ranked.
-    actual val style: BestLinkStyle = System.getenv("NUVIO_BEST_LINK_STYLE")
-        ?.let { name -> BestLinkStyle.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } }
-        ?: BestLinkStyle.CARD
+    private val store = DesktopStorage.store("nuvio_link_memory")
 
     actual suspend fun probe(
         targets: List<LinkProbeTarget>,
         onReadings: (List<LinkReading>) -> Unit,
         keep: (List<LinkReading>) -> LinkReading?,
-    ): List<LinkReading> = P2pLinkProbe.probe(targets, onReadings, keep)
+        prebufferSeconds: Int,
+    ): List<LinkReading> = P2pLinkProbe.probe(targets, onReadings, keep, prebufferSeconds)
 
-    actual suspend fun swarmCounts(streams: List<StreamItem>): Map<String, SwarmCount> =
-        TrackerScrape.scrape(
-            infoHashes = streams.mapNotNull { it.p2pInfoHash },
-            trackers = P2pStreamingEngine.DEFAULT_TRACKERS + streams.flatMap { it.p2pTrackers },
-        )
+    actual suspend fun adoptPrepared(infoHash: String): Boolean = P2pLinkProbe.adoptPrepared(infoHash)
+
+    actual fun loadMemory(): String? = store.getString(MemoryKey)
+
+    actual fun saveMemory(payload: String) {
+        store.putString(MemoryKey, payload)
+    }
+
+    private const val MemoryKey = "memory"
 }

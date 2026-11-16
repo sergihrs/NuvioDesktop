@@ -266,20 +266,15 @@ fun StreamsScreen(
         P2pSettingsRepository.uiState
     }.collectAsStateWithLifecycle()
     val probeTorrents = LinkProbe.isAvailable && AppFeaturePolicy.p2pEnabled && p2pSettings.p2pEnabled
+    val expectedRelease = LocalExpectedRelease.current
     val filteredGroups = uiState.filteredGroups
     val bestLinkRungs by produceState(emptyList<List<LinkProbeTarget>>(), filteredGroups, runtimeMinutes, probeTorrents) {
         value = if (probeTorrents) {
-            withContext(Dispatchers.Default) { bestLinkRungs(filteredGroups.flatMap { it.streams }, runtimeMinutes) }
+            withContext(Dispatchers.Default) {
+                bestLinkRungs(filteredGroups.flatMap { it.streams }, runtimeMinutes, expectedRelease, linkMemory)
+            }
         } else {
             emptyList()
-        }
-    }
-    val torrentHashes = remember(filteredGroups) {
-        filteredGroups.flatMap { group -> group.streams.mapNotNull { it.p2pInfoHash } }.toSet()
-    }
-    val swarmCounts by produceState(emptyMap<String, SwarmCount>(), torrentHashes, probeTorrents) {
-        if (probeTorrents && torrentHashes.isNotEmpty()) {
-            value = LinkProbe.swarmCounts(filteredGroups.flatMap { it.streams })
         }
     }
     val playFound by rememberUpdatedState<(StreamItem) -> Unit> { stream ->
@@ -287,25 +282,24 @@ fun StreamsScreen(
     }
     val finderScope = rememberCoroutineScope()
     val bestLinkFinder = remember(videoId) {
-        BestLinkFinder(finderScope, LinkProbe.style) { stream -> playFound(stream) }
+        BestLinkFinder(finderScope) { stream -> playFound(stream) }.apply {
+            episode = if (seasonNumber != null && episodeNumber != null) EpisodeKey(seasonNumber, episodeNumber) else null
+            showId = parentMetaId.takeIf { episode != null }
+        }
     }
     SideEffect { bestLinkFinder.rungs = bestLinkRungs }
-    // The cover and the ranked list start by themselves, once the addons have answered or after a few seconds,
-    // unless the user came to pick a stream by hand.
+    // The finder starts by itself, once the addons have answered or after a few seconds, unless the user came to
+    // pick a stream by hand.
     LaunchedEffect(bestLinkFinder, bestLinkRungs.isNotEmpty()) {
-        if (manualSelection || bestLinkFinder.style == BestLinkStyle.CARD || bestLinkRungs.isEmpty()) return@LaunchedEffect
+        if (manualSelection || bestLinkRungs.isEmpty()) return@LaunchedEffect
         withTimeoutOrNull(AUTO_FIND_WAIT_MS) {
             StreamsRepository.uiState.first { state -> !state.isAnyLoading }
         }
-        if (bestLinkFinder.state == FinderState.Idle) bestLinkFinder.find()
+        bestLinkFinder.find()
     }
 
     if (showLoadingScreen) return
 
-    CompositionLocalProvider(
-        LocalBestLinkFinder provides bestLinkFinder.takeIf { probeTorrents },
-        LocalSwarmCounts provides swarmCounts,
-    ) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -370,7 +364,7 @@ fun StreamsScreen(
             )
         }
 
-        if (probeTorrents && bestLinkFinder.style == BestLinkStyle.COVER) {
+        if (probeTorrents) {
             BestLinkFinderCover(bestLinkFinder, artwork = background ?: heroArtwork, logo = logo, title = title)
         }
 
@@ -473,7 +467,6 @@ fun StreamsScreen(
                 )
             },
         )
-    }
     }
 }
 
@@ -847,16 +840,18 @@ internal fun StreamList(
     val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() }
     val anyLoading = filteredGroups.any { it.isLoading }
     val runtimeMinutes = LocalStreamRuntimeMinutes.current
+    val expectedRelease = LocalExpectedRelease.current
     // Recommending reads every stream's texts, which takes long lists past a frame: done off the UI thread.
     val streamSections by produceState(
-        initialValue = remember { buildStreamSectionRenderModels(filteredGroups, runtimeMinutes = null) },
+        initialValue = remember { buildStreamSectionRenderModels(filteredGroups, runtimeMinutes = null, expected = null) },
         filteredGroups,
         runtimeMinutes,
+        expectedRelease,
     ) {
-        value = withContext(Dispatchers.Default) { buildStreamSectionRenderModels(filteredGroups, runtimeMinutes) }
+        value = withContext(Dispatchers.Default) {
+            buildStreamSectionRenderModels(filteredGroups, runtimeMinutes, expectedRelease)
+        }
     }
-    val bestLinkFinder = LocalBestLinkFinder.current
-    val swarmCounts = LocalSwarmCounts.current
     val torrentNotSupportedText = stringResource(Res.string.streams_torrent_not_supported)
     val recommendedText = stringResource(Res.string.streams_recommended)
     val listState = rememberLazyListState()
@@ -923,20 +918,6 @@ internal fun StreamList(
                 }
 
                 else -> {
-                    if (bestLinkFinder != null && bestLinkFinder.rungs.isNotEmpty()) {
-                        item(key = "best_link_finder") {
-                            val finderModifier = Modifier.padding(bottom = 10.dp)
-                            when (bestLinkFinder.style) {
-                                BestLinkStyle.CARD -> BestLinkFinderCard(bestLinkFinder, finderModifier)
-                                BestLinkStyle.RANKED -> BestLinkFinderRanked(
-                                    finder = bestLinkFinder,
-                                    onPlay = { stream -> onStreamSelected(stream, resumePositionMs, resumeProgressFraction) },
-                                    modifier = finderModifier,
-                                )
-                                BestLinkStyle.COVER -> Unit
-                            }
-                        }
-                    }
                     streamSections.forEach { section ->
                         streamSection(
                             section = section,
@@ -949,7 +930,6 @@ internal fun StreamList(
                             torrentNotSupportedText = torrentNotSupportedText,
                             recommendedText = recommendedText,
                             fetchingText = fetchingText,
-                            swarmCounts = swarmCounts,
                             onStreamSelected = onStreamSelected,
                             onStreamLongPress = onStreamLongPress,
                             onStreamSecondaryClick = onStreamSecondaryClick,
@@ -988,13 +968,14 @@ internal fun StreamList(
 private fun buildStreamSectionRenderModels(
     groups: List<AddonStreamGroup>,
     runtimeMinutes: Int?,
+    expected: ExpectedRelease?,
 ): List<StreamSectionRenderModel> =
     groups
         .withDuplicateSafeLazyKeys { group -> streamSectionRenderKey(group) }
         .map { keyedGroup ->
             val group = keyedGroup.value
             val sectionKey = keyedGroup.lazyKey.toString()
-            val recommendation = recommendStreams(group.streams, runtimeMinutes)
+            val recommendation = recommendStreams(group.streams, runtimeMinutes, expected, linkMemory::pieceBytes)
             val streamsBySource = recommendation.streams.groupBy(::streamSourceName)
             val sortedSources = streamsBySource.keys.sortedBy { it.lowercase() }
 
@@ -1038,7 +1019,6 @@ private fun LazyListScope.streamSection(
     torrentNotSupportedText: String,
     recommendedText: String,
     fetchingText: String,
-    swarmCounts: Map<String, SwarmCount>,
     onStreamSelected: (stream: StreamItem, resumePositionMs: Long?, resumeProgressFraction: Float?) -> Unit,
     onStreamLongPress: (StreamItem) -> Unit,
     onStreamSecondaryClick: (StreamItem, Offset) -> Unit,
@@ -1107,9 +1087,6 @@ private fun LazyListScope.streamSection(
                     }
                 },
                 tag = recommendedText.takeIf { renderItem.recommended },
-                swarm = stream.p2pInfoHash?.let { swarmCounts[it.lowercase()] }?.let { count ->
-                    stringResource(Res.string.streams_swarm_now, count.seeders, count.leechers)
-                },
             )
             Spacer(modifier = Modifier.height(10.dp))
         }

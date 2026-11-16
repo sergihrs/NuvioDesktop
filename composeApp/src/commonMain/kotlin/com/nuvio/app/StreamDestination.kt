@@ -23,6 +23,7 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.debrid.DirectDebridPlayableResult
 import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
 import com.nuvio.app.features.debrid.toastMessage
+import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.runtimeMinutes
 import com.nuvio.app.features.p2p.P2pConsentDialog
@@ -61,6 +62,11 @@ import com.nuvio.app.features.party.partyMediaKey
 import com.nuvio.app.features.streams.LocalSharedStream
 import com.nuvio.app.features.streams.LocalStreamHighlight
 import com.nuvio.app.features.streams.LocalStreamRuntimeMinutes
+import com.nuvio.app.features.streams.EpisodeKey
+import com.nuvio.app.features.streams.ExpectedRelease
+import com.nuvio.app.features.streams.LinkProbe
+import com.nuvio.app.features.streams.LocalExpectedRelease
+import com.nuvio.app.features.streams.linkMemory
 import com.nuvio.app.features.streams.SharedStream
 
 private data class PendingP2pStreamOpen(
@@ -299,6 +305,23 @@ internal fun StreamDestination(
         if (reuseHandled) return@LaunchedEffect
         reuseHandled = true
         if (launch.manualSelection) return@LaunchedEffect
+        // The show's proven pack holds this episode: it plays from it at once, without a list or a race.
+        val season = launch.seasonNumber
+        val episode = launch.episodeNumber
+        if (LinkProbe.isAvailable && season != null && episode != null) {
+            linkMemory.packStream(launch.parentMetaId ?: effectiveVideoId, EpisodeKey(season, episode))?.let { pack ->
+                requestOrOpenP2pStream(
+                    stream = pack,
+                    resolvedResumePositionMs = launch.resumePositionMs,
+                    resolvedResumeProgressFraction = launch.resumeProgressFraction,
+                    forceExternal = false,
+                    forceInternal = true,
+                    isAutoPlay = true,
+                )
+                reuseNavigated = true
+                return@LaunchedEffect
+            }
+        }
         if (!playerSettings.streamReuseLastLinkEnabled) return@LaunchedEffect
         val cacheKey = StreamLinkCacheRepository.contentKey(
             type = launch.type,
@@ -789,15 +812,24 @@ internal fun StreamDestination(
             ?.let { SharedStream(label = sharedLabel, stream = it.toStreamItem()) }
     }
 
-    // The stream list judges each stream's compression by it; the details screen has usually loaded the meta.
-    val runtimeMinutes by produceState<Int?>(null, launch.parentMetaId, effectiveVideoId) {
+    // The stream list judges each stream's compression and name by it; the details screen has usually loaded it.
+    val meta by produceState<MetaDetails?>(null, launch.parentMetaId, effectiveVideoId) {
         val metaType = launch.parentMetaType ?: launch.type
         val metaId = launch.parentMetaId ?: effectiveVideoId
-        val meta = MetaDetailsRepository.peek(metaType, metaId)
+        value = MetaDetailsRepository.peek(metaType, metaId)
             ?: runCatching { MetaDetailsRepository.fetch(metaType, metaId) }
                 .onFailure { if (it is CancellationException) throw it }
                 .getOrNull()
-        value = meta?.runtimeMinutes(launch.seasonNumber, launch.episodeNumber)
+    }
+    val runtimeMinutes = meta?.runtimeMinutes(launch.seasonNumber, launch.episodeNumber)
+    val expectedRelease = remember(meta, launch.title, launch.seasonNumber, launch.episodeNumber) {
+        ExpectedRelease(
+            title = meta?.name ?: launch.title,
+            // A show's year is its first season's; its releases name their own season's year or none.
+            year = meta?.releaseInfo?.take(4)?.toIntOrNull()?.takeIf { launch.seasonNumber == null },
+            season = launch.seasonNumber,
+            episode = launch.episodeNumber,
+        )
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -805,6 +837,7 @@ internal fun StreamDestination(
             LocalStreamHighlight provides streamHighlight,
             LocalSharedStream provides sharedStream,
             LocalStreamRuntimeMinutes provides runtimeMinutes,
+            LocalExpectedRelease provides expectedRelease,
         ) {
             StreamsScreen(
                 showLoadingScreen = showLoadingScreen,

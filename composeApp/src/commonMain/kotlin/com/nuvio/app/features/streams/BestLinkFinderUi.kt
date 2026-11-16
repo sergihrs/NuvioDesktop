@@ -12,102 +12,93 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.nuvio.app.core.ui.shimmer
+import com.nuvio.app.core.ui.NuvioToastController
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
-
-/** How the stream screen shows the finder; a prototype switch until one design is chosen. */
-internal enum class BestLinkStyle {
-    // A card above the list, started by a button; plays the best link that keeps up.
-    CARD,
-    // Starts by itself over the title's artwork and plays the best link; the list is one tap away.
-    COVER,
-    // Starts by itself and shows the probed links with their measured rate at the top of the list; plays nothing.
-    RANKED,
-}
 
 internal sealed interface FinderState {
     data object Idle : FinderState
-    data class Probing(val readings: List<LinkReading>) : FinderState
-    data class Found(val reading: LinkReading) : FinderState
-    data class Done(val readings: List<LinkReading>) : FinderState
+    // The running race's readings.
+    data class Racing(val race: List<LinkReading>) : FinderState
+    data class NoLink(val offline: Boolean) : FinderState
     data object Dismissed : FinderState
 }
 
 /**
- * The stream screen's finder: probes the rungs, highest resolution first, and plays the first that proves a link,
- * else the best link any rung found; the ranked design only lists them.
+ * The stream screen's finder, over the title's artwork: races the links, then plays the one found. Of a show's
+ * episode, a found link that holds later episodes is remembered as the show's pack, which the next episode plays
+ * from without a race.
  */
 internal class BestLinkFinder(
     private val scope: CoroutineScope,
-    val style: BestLinkStyle,
     private val onPlay: (StreamItem) -> Unit,
 ) {
     var rungs by mutableStateOf<List<List<LinkProbeTarget>>>(emptyList())
+    var episode: EpisodeKey? = null
+    var showId: String? = null
     var state by mutableStateOf<FinderState>(FinderState.Idle)
         private set
     private var job: Job? = null
 
     fun find() {
-        val probed = rungs
-        if (probed.isEmpty() || state is FinderState.Probing) return
+        val raced = rungs
+        if (raced.isEmpty() || state !is FinderState.Idle) return
+        state = FinderState.Racing(emptyList())
         job = scope.launch {
-            val all = mutableListOf<LinkReading>()
-            for (rung in probed) {
-                state = FinderState.Probing(all.toList())
-                val readings = LinkProbe.probe(
-                    targets = rung,
-                    onReadings = { state = FinderState.Probing(all + it) },
-                    keep = { bestLink(it)?.takeIf { best -> best.verdict == LinkVerdict.SMOOTH } },
-                )
-                all += readings
-                if (readings.all { it.verdict == LinkVerdict.OFFLINE }) break
-                val best = bestLink(readings)
-                if (style != BestLinkStyle.RANKED && best?.verdict == LinkVerdict.SMOOTH) {
-                    play(best)
-                    return@launch
+            val outcome = findBestLink(raced, linkMemory, episode, onReadings = { race -> state = FinderState.Racing(race) })
+            when (outcome) {
+                is FinderOutcome.Found -> {
+                    showId?.let { show -> linkMemory.rememberPack(show, outcome.reading) }
+                    if (outcome.slow) {
+                        NuvioToastController.show(
+                            getString(
+                                if (outcome.farBelow) Res.string.streams_best_link_very_slow else Res.string.streams_best_link_slow,
+                            ),
+                        )
+                    }
+                    onPlay(outcome.reading.target.stream)
                 }
+                is FinderOutcome.Remembered -> onPlay(outcome.target.stream)
+                FinderOutcome.Offline -> state = FinderState.NoLink(offline = true)
+                FinderOutcome.NothingSent -> state = FinderState.NoLink(offline = false)
             }
-            // No resolution proved a link: the best one that sent anything still played in each such case of the
-            // overnight test, once it no longer shared the line with the other probes.
-            val fallback = bestLink(all)
-            if (style != BestLinkStyle.RANKED && fallback != null) play(fallback) else state = FinderState.Done(all)
         }
-    }
-
-    private fun play(reading: LinkReading) {
-        state = FinderState.Found(reading)
-        onPlay(reading.target.stream)
     }
 
     fun dismiss() {
@@ -116,48 +107,10 @@ internal class BestLinkFinder(
     }
 }
 
-internal val LocalBestLinkFinder = staticCompositionLocalOf<BestLinkFinder?> { null }
-
-/** Seeders and leechers the trackers report now, by info hash. */
-internal val LocalSwarmCounts = staticCompositionLocalOf<Map<String, SwarmCount>> { emptyMap() }
-
-/** The style [BestLinkStyle.CARD]: a card at the top of the stream list. */
-@Composable
-internal fun BestLinkFinderCard(finder: BestLinkFinder, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        val state = finder.state
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = headline(state),
-                modifier = Modifier
-                    .weight(1f)
-                    .then(if (state is FinderState.Probing) Modifier.shimmer() else Modifier),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            when (state) {
-                is FinderState.Probing -> TextButton(onClick = finder::dismiss) {
-                    Text(stringResource(Res.string.streams_best_link_cancel))
-                }
-                is FinderState.Found -> Unit
-                else -> TextButton(onClick = finder::find) { Text(stringResource(Res.string.streams_best_link_find)) }
-            }
-        }
-        if (state is FinderState.Probing) {
-            ProgressHint(state.readings)
-            state.readings.forEach { ReadingLine(it) }
-        }
-    }
-}
-
-/** The style [BestLinkStyle.COVER]: over the whole stream screen, on the title's artwork. */
+/**
+ * Over the whole stream screen, on the title's artwork: the race, one row per link with its release name (a wrong
+ * title shows), the best first and marked, then the outcome when no link could be found.
+ */
 @Composable
 internal fun BoxScope.BestLinkFinderCover(finder: BestLinkFinder, artwork: String?, logo: String?, title: String) {
     val state = finder.state
@@ -181,15 +134,13 @@ internal fun BoxScope.BestLinkFinderCover(finder: BestLinkFinder, artwork: Strin
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.35f), Color.Black.copy(alpha = 0.85f)),
-                    ),
+                    Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0.9f))),
                 ),
         )
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
-                .widthIn(max = 560.dp)
+                .widthIn(max = 640.dp)
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -206,199 +157,137 @@ internal fun BoxScope.BestLinkFinderCover(finder: BestLinkFinder, artwork: Strin
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = headline(state),
-                modifier = if (state is FinderState.Probing) Modifier.shimmer() else Modifier,
+                text = when (state) {
+                    is FinderState.Racing -> secondsLeft(state.race).let { left ->
+                        if (left > 0) {
+                            stringResource(Res.string.streams_best_link_racing, state.race.size, left)
+                        } else {
+                            stringResource(Res.string.streams_best_link_picking)
+                        }
+                    }
+                    is FinderState.NoLink -> stringResource(
+                        if (state.offline) Res.string.streams_best_link_offline else Res.string.streams_best_link_no_peers,
+                    )
+                    else -> ""
+                },
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = Color.White,
                 textAlign = TextAlign.Center,
             )
-            if (state is FinderState.Probing) {
-                ProgressHint(state.readings, color = Color.White.copy(alpha = 0.8f))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    state.readings.forEach { RateBar(it) }
-                }
+            if (state is FinderState.Racing && state.race.isNotEmpty()) {
+                Text(
+                    text = stringResource(Res.string.streams_best_link_shared),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = Color.White.copy(alpha = 0.7f),
+                    textAlign = TextAlign.Center,
+                )
+                Race(state.race)
             }
-            if (state !is FinderState.Found) {
-                OutlinedButton(onClick = finder::dismiss) { Text(stringResource(Res.string.streams_best_link_choose)) }
-            }
+            OutlinedButton(onClick = finder::dismiss) { Text(stringResource(Res.string.streams_best_link_choose)) }
         }
     }
 }
 
-/** The style [BestLinkStyle.RANKED]: the probed links with their measured rate, at the top of the list. */
+/** The links by their score so far, the order changing as the race goes, the leader marked. */
 @Composable
-internal fun BestLinkFinderRanked(
-    finder: BestLinkFinder,
-    onPlay: (StreamItem) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val readings = when (val state = finder.state) {
-        is FinderState.Probing -> state.readings
-        is FinderState.Done -> state.readings
-        else -> return
-    }
-    val best = bestLink(readings)
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = headline(finder.state),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp)
-                    .then(if (finder.state is FinderState.Probing) Modifier.shimmer() else Modifier),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        readings.sortedWith(compareByDescending<LinkReading> { it === best }.thenByDescending { it.score }).forEach { reading ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White.copy(alpha = 0.05f))
-                    .clickable { onPlay(reading.target.stream) }
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = reading.target.stream.behaviorHints.filename ?: reading.target.stream.streamLabel,
-                        modifier = Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (reading === best && reading.verdict >= LinkVerdict.TIGHT) {
-                        Spacer(Modifier.width(8.dp))
-                        Pill(stringResource(Res.string.streams_best_link_best))
-                    }
-                }
-                RateBar(reading)
-            }
+private fun Race(readings: List<LinkReading>) {
+    val ranked = readings.sortedByDescending { it.score }
+    val leader = bestLink(readings)
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
+        userScrollEnabled = false,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(ranked, key = { it.target.infoHash }) { reading ->
+            RaceRow(reading, leading = reading === leader, modifier = Modifier.animateItem())
         }
     }
 }
 
+/**
+ * A link's release name, cut at the same width as the others', above its resolution, size, race rate against what
+ * it needs, and sending peers in columns, then a bar that fills at [MarginCap] times the bitrate, its tick at 1×.
+ */
 @Composable
-private fun headline(state: FinderState): String = when (state) {
-    FinderState.Idle, FinderState.Dismissed -> stringResource(Res.string.streams_best_link_find)
-    is FinderState.Probing -> stringResource(Res.string.streams_best_link_finding)
-    is FinderState.Found -> stringResource(
-        Res.string.streams_best_link_found,
-        state.reading.sustainedBitsPerSecond.megabits(),
-        state.reading.target.neededBitsPerSecond.megabits(),
-    )
-    is FinderState.Done -> bestLink(state.readings)?.let { best ->
-        stringResource(
-            if (best.verdict == LinkVerdict.SMOOTH) Res.string.streams_best_link_checked else Res.string.streams_best_link_none,
-            best.sustainedBitsPerSecond.megabits(),
-            best.target.neededBitsPerSecond.megabits(),
-        )
-    } ?: stringResource(
-        if (state.readings.all { it.verdict == LinkVerdict.OFFLINE }) {
-            Res.string.streams_best_link_offline
-        } else {
-            Res.string.streams_best_link_no_peers
-        },
-    )
-}
-
-@Composable
-private fun ProgressHint(readings: List<LinkReading>, color: Color = MaterialTheme.colorScheme.primary) {
-    val best = bestLink(readings)
-    Text(
-        text = if (best == null) {
-            stringResource(Res.string.streams_best_link_connecting, readings.size)
-        } else {
-            stringResource(
-                Res.string.streams_best_link_progress,
-                readings.size,
-                best.sustainedBitsPerSecond.megabits(),
-                best.target.neededBitsPerSecond.megabits(),
-            )
-        },
-        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-        color = color,
-    )
-}
-
-@Composable
-private fun ReadingLine(reading: LinkReading) {
+private fun RaceRow(reading: LinkReading, leading: Boolean, modifier: Modifier = Modifier) {
     val target = reading.target
-    Text(
-        text = listOf(
-            target.resolution.label,
-            target.sizeBytes.gigabytes(),
-            "${reading.sustainedBitsPerSecond.megabits()} / ${target.neededBitsPerSecond.megabits()}",
-            stringResource(Res.string.streams_best_link_peers, reading.deliveringPeers),
-            target.stream.behaviorHints.filename ?: target.stream.streamLabel,
-        ).joinToString(" · "),
-        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
+    val statsStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp)
+    val statsColor = Color.White.copy(alpha = 0.75f)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = if (leading) 0.12f else 0.06f))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(16.dp)) {
+            if (leading) Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = target.stream.behaviorHints.filename ?: target.stream.title?.lineSequence()?.firstOrNull()
+                    ?: target.stream.streamLabel,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row {
+                StatCell(target.resolution.label, 52.dp, statsStyle, statsColor)
+                StatCell(target.sizeBytes.gigabytes(), 64.dp, statsStyle, statsColor)
+                StatCell(
+                    stringResource(
+                        Res.string.streams_best_link_rate,
+                        reading.sustainedBitsPerSecond.megabits(),
+                        target.neededBitsPerSecond.megabits(),
+                    ),
+                    150.dp,
+                    statsStyle,
+                    statsColor,
+                )
+                StatCell(stringResource(Res.string.streams_best_link_peers, reading.deliveringPeers), 80.dp, statsStyle, statsColor)
+            }
+            RateBar(reading)
+        }
+    }
 }
 
-/** The read rate against the bitrate: the bar fills at [MarginCap] times it, the tick marks what playback needs. */
+@Composable
+private fun StatCell(text: String, width: Dp, style: TextStyle, color: Color) {
+    Text(text, modifier = Modifier.width(width), style = style, color = color, maxLines = 1)
+}
+
 @Composable
 private fun RateBar(reading: LinkReading) {
-    val target = reading.target
     val color = when (reading.verdict) {
         LinkVerdict.SMOOTH -> MaterialTheme.colorScheme.primary
         LinkVerdict.TIGHT -> MaterialTheme.colorScheme.tertiary
         LinkVerdict.TOO_SLOW, LinkVerdict.NO_PEERS, LinkVerdict.OFFLINE -> MaterialTheme.colorScheme.error
         LinkVerdict.WAITING -> MaterialTheme.colorScheme.outline
     }
-    val fill = (reading.sustainedBitsPerSecond / target.neededBitsPerSecond / MarginCap).toFloat().coerceIn(0f, 1f)
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(
-            text = listOf(
-                target.resolution.label,
-                target.sizeBytes.gigabytes(),
-                "${reading.sustainedBitsPerSecond.megabits()} / ${target.neededBitsPerSecond.megabits()}",
-                stringResource(Res.string.streams_best_link_peers, reading.deliveringPeers),
-            ).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(Color.White.copy(alpha = 0.1f)),
-        ) {
-            Box(Modifier.fillMaxWidth(fill).fillMaxHeight().background(color))
-            Box(
-                Modifier
-                    .fillMaxWidth(1f / MarginCap.toFloat())
-                    .fillMaxHeight(),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Box(Modifier.width(2.dp).fillMaxHeight().offset(x = 1.dp).background(Color.White.copy(alpha = 0.7f)))
-            }
+    val fill = (reading.sustainedBitsPerSecond / reading.target.neededBitsPerSecond / MarginCap).toFloat().coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(4.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(Color.White.copy(alpha = 0.1f)),
+    ) {
+        Box(Modifier.fillMaxWidth(fill).fillMaxHeight().background(color))
+        Box(Modifier.fillMaxWidth(1f / MarginCap.toFloat()).fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.width(2.dp).fillMaxHeight().offset(x = 1.dp).background(Color.White.copy(alpha = 0.7f)))
         }
     }
 }
 
-@Composable
-private fun Pill(label: String) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(MaterialTheme.colorScheme.primary)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    ) {
-        Text(
-            text = label,
-            color = MaterialTheme.colorScheme.onPrimary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-    }
+/**
+ * Whole seconds left in the race; none in its last second, since its last reading comes then and picking and handing
+ * the winner over to playback takes another half second or so.
+ */
+private fun secondsLeft(race: List<LinkReading>): Int {
+    val elapsedMs = race.maxOfOrNull { it.elapsedMs } ?: 0L
+    return ((ProbeWindowMs - elapsedMs) / 1000).toInt().coerceAtLeast(0)
 }
 
 private fun Double.megabits(): String = "${(this / 1_000_000).oneDecimal()} Mb/s"
