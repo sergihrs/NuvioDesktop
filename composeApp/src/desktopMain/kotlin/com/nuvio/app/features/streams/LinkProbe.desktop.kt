@@ -7,6 +7,11 @@ import com.nuvio.app.features.p2p.TrackerScrape
 internal actual object LinkProbe {
     actual val isAvailable: Boolean = true
 
+    // Prototype switch between the finder's designs: NUVIO_BEST_LINK_STYLE=card|cover|ranked.
+    actual val style: BestLinkStyle = System.getenv("NUVIO_BEST_LINK_STYLE")
+        ?.let { name -> BestLinkStyle.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } }
+        ?: BestLinkStyle.CARD
+
     actual suspend fun probe(
         targets: List<LinkProbeTarget>,
         onReadings: (List<LinkReading>) -> Unit,

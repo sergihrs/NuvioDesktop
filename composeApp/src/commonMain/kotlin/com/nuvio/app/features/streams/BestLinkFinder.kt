@@ -11,6 +11,7 @@ import kotlin.math.min
  */
 internal expect object LinkProbe {
     val isAvailable: Boolean
+    val style: BestLinkStyle
 
     suspend fun probe(
         targets: List<LinkProbeTarget>,

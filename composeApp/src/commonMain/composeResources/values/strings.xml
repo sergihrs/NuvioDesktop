@@ -1855,6 +1855,9 @@
     <string name="streams_best_link_no_peers">No source sent anything</string>
     <string name="streams_best_link_peers">%1$d sending</string>
     <string name="streams_best_link_cancel">Cancel</string>
+    <string name="streams_best_link_choose">Choose myself</string>
+    <string name="streams_best_link_best">Best now</string>
+    <string name="streams_best_link_checked">Best link: %1$s, needs %2$s</string>
     <string name="streams_swarm_now">Now %1$d seeding · %2$d leeching</string>
     <string name="streams_refresh">Refresh streams</string>
     <string name="streams_resume_from_percent">Resume from %1$d%</string>

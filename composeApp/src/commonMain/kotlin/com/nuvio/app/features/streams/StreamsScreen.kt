@@ -43,11 +43,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,8 +114,10 @@ import com.nuvio.app.features.watched.watchedItemKeys
 import com.nuvio.app.isDesktop
 import com.nuvio.app.navigation.LocalUseNativeNavigation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -256,8 +260,52 @@ fun StreamsScreen(
         )
     }
 
+    val runtimeMinutes = LocalStreamRuntimeMinutes.current
+    val p2pSettings by remember {
+        P2pSettingsRepository.ensureLoaded()
+        P2pSettingsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val probeTorrents = LinkProbe.isAvailable && AppFeaturePolicy.p2pEnabled && p2pSettings.p2pEnabled
+    val filteredGroups = uiState.filteredGroups
+    val bestLinkRungs by produceState(emptyList<List<LinkProbeTarget>>(), filteredGroups, runtimeMinutes, probeTorrents) {
+        value = if (probeTorrents) {
+            withContext(Dispatchers.Default) { bestLinkRungs(filteredGroups.flatMap { it.streams }, runtimeMinutes) }
+        } else {
+            emptyList()
+        }
+    }
+    val torrentHashes = remember(filteredGroups) {
+        filteredGroups.flatMap { group -> group.streams.mapNotNull { it.p2pInfoHash } }.toSet()
+    }
+    val swarmCounts by produceState(emptyMap<String, SwarmCount>(), torrentHashes, probeTorrents) {
+        if (probeTorrents && torrentHashes.isNotEmpty()) {
+            value = LinkProbe.swarmCounts(filteredGroups.flatMap { it.streams })
+        }
+    }
+    val playFound by rememberUpdatedState<(StreamItem) -> Unit> { stream ->
+        onStreamSelected(stream, effectiveResumePositionMs, effectiveResumeProgressFraction)
+    }
+    val finderScope = rememberCoroutineScope()
+    val bestLinkFinder = remember(videoId) {
+        BestLinkFinder(finderScope, LinkProbe.style) { stream -> playFound(stream) }
+    }
+    SideEffect { bestLinkFinder.rungs = bestLinkRungs }
+    // The cover and the ranked list start by themselves, once the addons have answered or after a few seconds,
+    // unless the user came to pick a stream by hand.
+    LaunchedEffect(bestLinkFinder, bestLinkRungs.isNotEmpty()) {
+        if (manualSelection || bestLinkFinder.style == BestLinkStyle.CARD || bestLinkRungs.isEmpty()) return@LaunchedEffect
+        withTimeoutOrNull(AUTO_FIND_WAIT_MS) {
+            StreamsRepository.uiState.first { state -> !state.isAnyLoading }
+        }
+        if (bestLinkFinder.state == FinderState.Idle) bestLinkFinder.find()
+    }
+
     if (showLoadingScreen) return
 
+    CompositionLocalProvider(
+        LocalBestLinkFinder provides bestLinkFinder.takeIf { probeTorrents },
+        LocalSwarmCounts provides swarmCounts,
+    ) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -320,6 +368,10 @@ fun StreamsScreen(
                 },
                 onRefresh = reloadStreams,
             )
+        }
+
+        if (probeTorrents && bestLinkFinder.style == BestLinkStyle.COVER) {
+            BestLinkFinderCover(bestLinkFinder, artwork = background ?: heroArtwork, logo = logo, title = title)
         }
 
         Row(
@@ -422,7 +474,11 @@ fun StreamsScreen(
             },
         )
     }
+    }
 }
+
+// How long the finder waits for slower addons before it starts with the torrents it has.
+private const val AUTO_FIND_WAIT_MS = 3_000L
 
 @Composable
 private fun MobileStreamsLayout(
@@ -799,26 +855,8 @@ internal fun StreamList(
     ) {
         value = withContext(Dispatchers.Default) { buildStreamSectionRenderModels(filteredGroups, runtimeMinutes) }
     }
-    val p2pSettings by remember {
-        P2pSettingsRepository.ensureLoaded()
-        P2pSettingsRepository.uiState
-    }.collectAsStateWithLifecycle()
-    val probeTorrents = LinkProbe.isAvailable && AppFeaturePolicy.p2pEnabled && p2pSettings.p2pEnabled
-    val bestLinkRungs by produceState(emptyList<List<LinkProbeTarget>>(), filteredGroups, runtimeMinutes, probeTorrents) {
-        value = if (probeTorrents) {
-            withContext(Dispatchers.Default) { bestLinkRungs(filteredGroups.flatMap { it.streams }, runtimeMinutes) }
-        } else {
-            emptyList()
-        }
-    }
-    val torrentHashes = remember(filteredGroups) {
-        filteredGroups.flatMap { group -> group.streams.mapNotNull { it.p2pInfoHash } }.toSet()
-    }
-    val swarmCounts by produceState(emptyMap<String, SwarmCount>(), torrentHashes, probeTorrents) {
-        if (probeTorrents && torrentHashes.isNotEmpty()) {
-            value = LinkProbe.swarmCounts(filteredGroups.flatMap { it.streams })
-        }
-    }
+    val bestLinkFinder = LocalBestLinkFinder.current
+    val swarmCounts = LocalSwarmCounts.current
     val torrentNotSupportedText = stringResource(Res.string.streams_torrent_not_supported)
     val recommendedText = stringResource(Res.string.streams_recommended)
     val listState = rememberLazyListState()
@@ -885,13 +923,18 @@ internal fun StreamList(
                 }
 
                 else -> {
-                    if (bestLinkRungs.isNotEmpty()) {
+                    if (bestLinkFinder != null && bestLinkFinder.rungs.isNotEmpty()) {
                         item(key = "best_link_finder") {
-                            BestLinkFinderCard(
-                                rungs = bestLinkRungs,
-                                onPlay = { stream -> onStreamSelected(stream, resumePositionMs, resumeProgressFraction) },
-                                modifier = Modifier.padding(bottom = 10.dp),
-                            )
+                            val finderModifier = Modifier.padding(bottom = 10.dp)
+                            when (bestLinkFinder.style) {
+                                BestLinkStyle.CARD -> BestLinkFinderCard(bestLinkFinder, finderModifier)
+                                BestLinkStyle.RANKED -> BestLinkFinderRanked(
+                                    finder = bestLinkFinder,
+                                    onPlay = { stream -> onStreamSelected(stream, resumePositionMs, resumeProgressFraction) },
+                                    modifier = finderModifier,
+                                )
+                                BestLinkStyle.COVER -> Unit
+                            }
                         }
                     }
                     streamSections.forEach { section ->
