@@ -1860,6 +1860,7 @@
     <string name="streams_best_link_buffered">%1$s / %2$s MB · %3$d% · %4$s</string>
     <string name="streams_best_link_eta">About %1$s left</string>
     <string name="streams_best_link_play_now">Play now</string>
+    <string name="streams_best_link_preparing">Finding the next episode's link…</string>
     <string name="streams_refresh">Refresh streams</string>
     <string name="streams_resume_from_percent">Resume from %1$d%</string>
     <string name="streams_resume_from_time">Resume from %1$s</string>

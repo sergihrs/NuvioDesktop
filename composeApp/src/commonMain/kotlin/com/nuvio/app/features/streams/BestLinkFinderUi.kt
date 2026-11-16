@@ -252,6 +252,18 @@ internal fun LinkBuffering(progress: BufferProgress, onPlayNow: () -> Unit, onCh
     }
 }
 
+/** The next episode's link is still being raced; it plays once found. */
+@Composable
+internal fun LinkPreparing(onChoose: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Headline(stringResource(Res.string.streams_best_link_preparing))
+        OutlinedButton(onClick = onChoose) { Text(stringResource(Res.string.streams_best_link_choose)) }
+    }
+}
+
 @Composable
 private fun Headline(text: String) {
     Text(

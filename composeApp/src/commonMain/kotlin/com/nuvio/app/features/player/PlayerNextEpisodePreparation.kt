@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import co.touchlab.kermit.Logger
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.details.runtimeMinutes
 import com.nuvio.app.features.downloads.DownloadsRepository
@@ -20,6 +21,7 @@ import com.nuvio.app.features.streams.ExpectedRelease
 import com.nuvio.app.features.streams.FilenameEpisodeMatcher
 import com.nuvio.app.features.streams.FinderOutcome
 import com.nuvio.app.features.streams.LinkBuffering
+import com.nuvio.app.features.streams.LinkPreparing
 import com.nuvio.app.features.streams.LinkProbe
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.bestLinkRungs
@@ -67,6 +69,7 @@ internal fun PlayerScreenRuntime.maybePrepareNextEpisode() {
     val currentHash = activeTorrentInfoHash
     val expected = ExpectedRelease(title, playerMeta?.originalTitle, season = next.season, episode = next.episode)
     nextEpisodePreparationJob?.cancel()
+    nextEpisodePreparing = episode.id
     nextEpisodePreparationJob = scope.launch {
         try {
             if (currentHash != null) {
@@ -76,9 +79,10 @@ internal fun PlayerScreenRuntime.maybePrepareNextEpisode() {
             }
             preparedNextEpisode = prepare(episode, currentHash, expected)?.let { PreparedNextEpisode(episode.id, it) }
         } finally {
+            nextEpisodePreparing = null
             nextEpisodeBuffering = null
         }
-        // "Next episode" came while it buffered: it plays now, or the usual search takes over.
+        // "Next episode" came while it was being prepared: it plays now, or the usual search takes over.
         if (showNextEpisodeBuffering) {
             showNextEpisodeBuffering = false
             playNextEpisode()
@@ -124,43 +128,46 @@ private suspend fun PlayerScreenRuntime.prepare(episode: MetaVideo, currentHash:
         trustMemory = false,
         prebufferSeconds = PrebufferSeconds,
     )
+    log.i { "Next episode S${season}E$number: ${outcome::class.simpleName}" }
     val found = outcome as? FinderOutcome.Found ?: return null
     linkMemory.rememberPack(parentMetaId, found.reading)
     return found.reading.target.stream
 }
 
 /**
- * Plays the prepared next episode, or waits for it while it still buffers; false when nothing is prepared for
- * [episode].
+ * Plays the prepared next episode, or waits for it while it is still being found or buffered; false when nothing is
+ * being prepared for [episode].
  */
 internal fun PlayerScreenRuntime.playOrAwaitPreparedNextEpisode(episode: MetaVideo, automatic: Boolean): Boolean {
-    if (nextEpisodeBuffering?.videoId == episode.id) {
+    if (nextEpisodePreparing == episode.id) {
         showNextEpisodeBuffering = true
         return true
     }
     return playPreparedNextEpisode(episode, automatic)
 }
 
-/** Over the player while the next episode's link buffers, once "Next episode" came. */
+/** Over the player while the next episode's link is found or buffers, once "Next episode" came. */
 @Composable
 internal fun PlayerScreenRuntime.NextEpisodeBufferingOverlay() {
-    val buffering = nextEpisodeBuffering?.takeIf { showNextEpisodeBuffering } ?: return
+    val videoId = nextEpisodePreparing?.takeIf { showNextEpisodeBuffering } ?: return
+    val chooseMyself: () -> Unit = {
+        nextEpisodePreparationJob?.cancel()
+        showNextEpisodeBuffering = false
+        playerMetaVideos.firstOrNull { it.id == videoId }?.let { episode ->
+            episodeStreamsPanelState = EpisodeStreamsPanelState(showStreams = true, selectedEpisode = episode)
+            showEpisodesPanel = true
+        }
+    }
     Box(
         modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)),
         contentAlignment = Alignment.Center,
     ) {
-        LinkBuffering(
-            progress = buffering.progress,
-            onPlayNow = { nextEpisodePlayNow = true },
-            onChoose = {
-                nextEpisodePreparationJob?.cancel()
-                showNextEpisodeBuffering = false
-                playerMetaVideos.firstOrNull { it.id == buffering.videoId }?.let { episode ->
-                    episodeStreamsPanelState = EpisodeStreamsPanelState(showStreams = true, selectedEpisode = episode)
-                    showEpisodesPanel = true
-                }
-            },
-        )
+        val buffering = nextEpisodeBuffering?.takeIf { it.videoId == videoId }
+        if (buffering != null) {
+            LinkBuffering(buffering.progress, onPlayNow = { nextEpisodePlayNow = true }, onChoose = chooseMyself)
+        } else {
+            LinkPreparing(onChoose = chooseMyself)
+        }
     }
 }
 
@@ -193,6 +200,8 @@ private fun StreamItem.namesEpisode(key: EpisodeKey): Boolean =
     behaviorHints.filename?.let(FilenameEpisodeMatcher::extractSeasonEpisode)?.let { (season, episode) ->
         season == key.season && episode == key.episode
     } == true
+
+private val log = Logger.withTag("NextEpisodeLink")
 
 // Credits run about a minute and a half where no skip data tells them.
 private const val FallbackCreditsMs = 90_000L

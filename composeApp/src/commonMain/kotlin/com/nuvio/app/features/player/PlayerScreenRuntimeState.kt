@@ -283,6 +283,8 @@ internal class PlayerScreenRuntime(
     var nextEpisodePreparedFor: PlaybackKey? = null
     var nextEpisodePreparationJob: Job? = null
     var preparedNextEpisode: PreparedNextEpisode? = null
+    // The next episode whose link is being found or buffered.
+    var nextEpisodePreparing by mutableStateOf<String?>(null)
     var nextEpisodeBuffering by mutableStateOf<NextEpisodeBuffering?>(null)
     // "Next episode" came while the next link still buffered; "Play now" on that screen.
     var showNextEpisodeBuffering by mutableStateOf(false)
