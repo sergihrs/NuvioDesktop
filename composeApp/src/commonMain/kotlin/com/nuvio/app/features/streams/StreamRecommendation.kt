@@ -31,30 +31,54 @@ internal fun recommendStreams(
     runtimeMinutes: Int?,
     among: (StreamItem) -> Boolean = { true },
 ): StreamRecommendation {
-    val none = StreamRecommendation(streams, emptySet())
-    if (runtimeMinutes == null || runtimeMinutes <= 0) return none
-    val seeders = streams.mapNotNull { it.statedSeeders() }.sorted()
-    if (seeders.isEmpty()) return none
-    val minSeeders = minSeeders(seeders)
-    val facts = streams.associateWith { DebridStreamMetadata.facts(it, DebridStreamPreferences()) }
-    val picks = streams
-        .filter(among)
-        .mapNotNull { stream -> Candidate.of(stream, facts.getValue(stream), runtimeMinutes) }
-        .filter { it.seeders >= minSeeders }
-        .groupBy { it.resolution }
-        .mapValues { (_, candidates) -> pick(candidates).stream }
-    if (picks.isEmpty()) return none
+    val ranking = ranking(streams, runtimeMinutes, among)
+    val picks = ranking?.byResolution?.mapValues { (_, ranked) -> ranked.first().stream }
+    if (picks.isNullOrEmpty()) return StreamRecommendation(streams, emptySet())
 
     val placed = HashSet<DebridStreamResolution>()
     val ordered = buildList {
         streams.forEach { stream ->
-            val resolution = facts.getValue(stream).resolution
+            val resolution = ranking.facts.getValue(stream).resolution
             val pick = picks[resolution]
             if (pick != null && placed.add(resolution)) add(pick)
             if (stream !== pick) add(stream)
         }
     }
     return StreamRecommendation(ordered, picks.values.toSet())
+}
+
+/**
+ * The streams [recommendStreams] chooses from, per resolution, best first: its pick, the other smallest streams about
+ * as well seeded as the best, then the rest by seeders, remux-sized ones last. Empty where it recommends nothing.
+ */
+internal fun rankStreams(
+    streams: List<StreamItem>,
+    runtimeMinutes: Int?,
+    among: (StreamItem) -> Boolean = { true },
+): Map<DebridStreamResolution, List<RankedStream>> = ranking(streams, runtimeMinutes, among)?.byResolution.orEmpty()
+
+private class Ranking(
+    val facts: Map<StreamItem, DebridStreamFacts>,
+    val byResolution: Map<DebridStreamResolution, List<RankedStream>>,
+)
+
+private fun ranking(
+    streams: List<StreamItem>,
+    runtimeMinutes: Int?,
+    among: (StreamItem) -> Boolean,
+): Ranking? {
+    if (runtimeMinutes == null || runtimeMinutes <= 0) return null
+    val seeders = streams.mapNotNull { it.statedSeeders() }.sorted()
+    if (seeders.isEmpty()) return null
+    val minSeeders = minSeeders(seeders)
+    val facts = streams.associateWith { DebridStreamMetadata.facts(it, DebridStreamPreferences()) }
+    val byResolution = streams
+        .filter(among)
+        .mapNotNull { stream -> RankedStream.of(stream, facts.getValue(stream), runtimeMinutes) }
+        .filter { it.seeders >= minSeeders }
+        .groupBy { it.resolution }
+        .mapValues { (_, candidates) -> rank(candidates) }
+    return Ranking(facts, byResolution)
 }
 
 /**
@@ -75,33 +99,52 @@ private fun upperQuartile(sorted: List<Int>): Double {
     return low + (high - low) * (position - floor(position))
 }
 
-/** The smallest stream with at least half the best one's seeders, bloated ones only when no other is left. */
-private fun pick(candidates: List<Candidate>): Candidate {
-    val preferred = candidates.filterNot { it.bloated }.ifEmpty { candidates }
-    val mostSeeders = preferred.maxOf { it.seeders }
-    return preferred
-        .filter { it.seeders * 2 >= mostSeeders }
-        .minWith(compareBy<Candidate> { it.size }.thenByDescending { it.seeders })
+/**
+ * Smallest first among the streams with at least half the best one's seeders, then the rest by seeders; bloated ones
+ * only after all others.
+ */
+private fun rank(candidates: List<RankedStream>): List<RankedStream> {
+    val (bloated, preferred) = candidates.partition { it.bloated }
+    return rankBySize(preferred) + rankBySize(bloated)
 }
 
-/** A stream that can be recommended: it states its seeders and size, and is a sound encode of a known resolution. */
-private class Candidate(
+private fun rankBySize(candidates: List<RankedStream>): List<RankedStream> {
+    if (candidates.isEmpty()) return candidates
+    val mostSeeders = candidates.maxOf { it.seeders }
+    val (wellSeeded, thinner) = candidates.partition { it.seeders * 2 >= mostSeeders }
+    return wellSeeded.sortedWith(compareBy<RankedStream> { it.size }.thenByDescending { it.seeders }) +
+        thinner.sortedByDescending { it.seeders }
+}
+
+/**
+ * A stream that can be recommended: it states its seeders and size, and is a sound encode of a known resolution.
+ * Playing it takes [bitsPerSecond], its size over the runtime.
+ */
+internal class RankedStream private constructor(
     val stream: StreamItem,
     val resolution: DebridStreamResolution,
     val seeders: Int,
     val size: Long,
+    val bitsPerSecond: Double,
     val bloated: Boolean,
 ) {
     companion object {
-        fun of(stream: StreamItem, facts: DebridStreamFacts, runtimeMinutes: Int): Candidate? {
+        fun of(stream: StreamItem, facts: DebridStreamFacts, runtimeMinutes: Int): RankedStream? {
             val seeders = stream.statedSeeders() ?: return null
             val size = facts.size ?: stream.statedSize() ?: return null
             val (starved, remux) = bitrateLimits[facts.resolution] ?: return null
             if (stream.names().any { junkRegex.containsMatchIn(it) }) return null
-            val megabitsPerSecond = size * 8.0 / (runtimeMinutes * 60) / 1_000_000
-            val h264Equivalent = megabitsPerSecond * (codecGain[facts.encode] ?: 1.0)
+            val bitsPerSecond = size * 8.0 / (runtimeMinutes * 60)
+            val h264Equivalent = bitsPerSecond / 1_000_000 * (codecGain[facts.encode] ?: 1.0)
             if (h264Equivalent < starved) return null
-            return Candidate(stream, facts.resolution, seeders, size, bloated = h264Equivalent > remux)
+            return RankedStream(
+                stream,
+                facts.resolution,
+                seeders,
+                size,
+                bitsPerSecond,
+                bloated = h264Equivalent > remux,
+            )
         }
 
         // H.264-equivalent Mbit/s: below the first the picture breaks up, above the second it is about a remux. The
