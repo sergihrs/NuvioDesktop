@@ -2531,6 +2531,13 @@ const syncSkipPromptPlacement = showSkip => {
   }
 };
 
+// The next-episode card is rendered on every controls update, several a second while its status counts. Replacing
+// its text each time, even with the same text, made WebKitGTK drop a click whose press and release straddled an
+// update (most 150 ms clicks on "Play now" were lost), so only a changed text is written.
+const setTextIfChanged = (element, text) => {
+  if (element.textContent !== text) element.textContent = text;
+};
+
 const renderNativePlaybackPrompts = () => {
   const nextSkipKey = [
     state.skipPromptStartMs || 0,
@@ -2568,11 +2575,11 @@ const renderNativePlaybackPrompts = () => {
   const showNextEpisode = Boolean(state.nextEpisodeVisible);
   const nextThumbUrl = setImageSource(nextEpisodeThumb, state.nextEpisodeThumbnail);
   const blurNextThumb = Boolean(nextThumbUrl) && Boolean(state.nextEpisodeThumbnailBlurred);
-  nextEpisodeHeader.textContent = state.nextEpisodeHeaderLabel || "Next episode";
-  nextEpisodeTitle.textContent = state.nextEpisodeTitle || "";
-  nextEpisodeStatus.textContent = state.nextEpisodeStatus || "";
+  setTextIfChanged(nextEpisodeHeader, state.nextEpisodeHeaderLabel || "Next episode");
+  setTextIfChanged(nextEpisodeTitle, state.nextEpisodeTitle || "");
+  setTextIfChanged(nextEpisodeStatus, state.nextEpisodeStatus || "");
   nextEpisodeStatus.hidden = !state.nextEpisodeStatus;
-  nextEpisodeAction.textContent = state.nextEpisodeActionLabel || "Play";
+  setTextIfChanged(nextEpisodeAction, state.nextEpisodeActionLabel || "Play");
   nextEpisodeCard.setAttribute("aria-hidden", showNextEpisode ? "false" : "true");
   nextEpisodeCard.classList.toggle("visible", showNextEpisode);
   nextEpisodeCard.tabIndex = showNextEpisode ? 0 : -1;
