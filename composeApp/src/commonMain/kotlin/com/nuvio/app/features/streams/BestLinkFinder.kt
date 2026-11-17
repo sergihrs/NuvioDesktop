@@ -225,7 +225,7 @@ internal sealed interface FinderOutcome {
 
 /**
  * Finds the link to play: one of the highest resolution remembered as proven (when [trustMemory]), else races the
- * best ranked links of the highest resolution (joined by the next one's best two when it has fewer than [RaceSize]),
+ * best ranked links of the highest resolution (filled up from the next one's when it has fewer than [RaceSize]),
  * and the next resolution's when none passes, at most [MaxRaces] times. The winner reads on for [prebufferSeconds]
  * of video, parked for later, when asked.
  *
@@ -257,11 +257,11 @@ internal suspend fun findBestLink(
 
     remembered(rungs.firstOrNull().orEmpty())?.let { return it }
     val all = mutableListOf<LinkReading>()
-    val raceSizes = HashMap<String, Int>()
+    val racePositions = HashMap<String, Int>()
     repeat(MaxRaces) {
-        val race = nextRace(rungs, raceSizes.keys)
+        val race = nextRace(rungs, racePositions.keys)
         if (race.isEmpty()) return@repeat
-        race.forEach { raceSizes[it.infoHash] = race.size }
+        race.forEachIndexed { position, target -> racePositions[target.infoHash] = position }
         var found: LinkReading? = null
         val readings = probe(race, ProbeWindowMs, prebufferSeconds, onReadings) { readings ->
             pickPassing(readings, episode)?.let { picked ->
@@ -278,7 +278,7 @@ internal suspend fun findBestLink(
     val fallback = bestLink(trustedFirst(all)) ?: return FinderOutcome.NothingSent
     val target = fallback.target
     // Alone, it reads faster by about the share of the line it got in its race.
-    val aloneEstimate = fallback.bitsPerSecond / raceShare(raceSizes.getValue(target.infoHash))
+    val aloneEstimate = fallback.bitsPerSecond / raceShare(racePositions.getValue(target.infoHash))
     val estimate = BufferProgress(target, fallback.heldBytes, target.noStallBytes(aloneEstimate), aloneEstimate)
     if ((estimate.etaSeconds ?: Int.MAX_VALUE) > MaxBufferSeconds) return FinderOutcome.TooSlow
     var kept: LinkReading? = null
@@ -309,14 +309,13 @@ private fun trustedFirst(readings: List<LinkReading>): List<LinkReading> =
     readings.filterNot { it.target.doubtful }.ifEmpty { readings }
 
 /**
- * The next race: the best [RaceSize] links of the highest resolution not raced yet, joined by the next resolution's
- * best two when it has fewer, so a resolution with one or two links still leaves a fallback measured alongside.
+ * The next race: the best [RaceSize] links of the highest resolution not raced yet, filled up from the next
+ * resolution's when it has fewer, so a resolution with one link still leaves a fallback measured alongside.
  */
 internal fun nextRace(rungs: List<List<LinkProbeTarget>>, probed: Set<String>): List<LinkProbeTarget> {
     val open = rungs.map { rung -> rung.filter { it.infoHash !in probed } }.filter { it.isNotEmpty() }
     val top = open.firstOrNull()?.take(RaceSize) ?: return emptyList()
-    if (top.size >= RaceSize) return top
-    return top + open.getOrNull(1).orEmpty().take(FallbackRaceSize)
+    return top + open.getOrNull(1).orEmpty().take(RaceSize - top.size)
 }
 
 /**
@@ -358,16 +357,11 @@ internal fun LinkProbeTarget.probeBudgetBytes(windowMs: Long): Long =
 internal fun LinkProbeTarget.videoBytes(seconds: Int): Long = (neededBitsPerSecond / 8 * seconds).toLong()
 
 /**
- * The share of its own rate a link gets while racing [raceSize] links: the median over the first 20 s, against the
- * same link alone over the same 20 s (3 sets of 4 links behind the VPN, 2026-11-16). Single races spread widely
- * (p25–p75 0.10–0.66 for three links), so this only screens out links hopeless even alone.
+ * The share of its own rate a link gets at [position] in its race: the median over the race window, against a fresh
+ * reading of the same link alone (20 races of two behind the VPN, 2026-11-17). The first link keeps its rate; the
+ * second's spreads widely (p25–p75 0.01–0.83), so this only screens out links hopeless even alone.
  */
-internal fun raceShare(raceSize: Int): Double = when {
-    raceSize <= 1 -> 1.0
-    raceSize == 2 -> 0.53
-    raceSize == 3 -> 0.38
-    else -> 0.20
-}
+internal fun raceShare(position: Int): Double = if (position == 0) 1.0 else 0.28
 
 /**
  * How long every race runs. It decides from the whole window, not from a fast first second: on the overnight probes,
@@ -384,8 +378,9 @@ internal const val MaxBufferSeconds = 10 * 60
 // A buffering link that sent nothing for this long is given up.
 internal const val SilentBufferSeconds = 30
 
-private const val RaceSize = 3
-private const val FallbackRaceSize = 2
+// More links started together starve each other behind the VPN: a link passed in 75 % of races of two, 58 % of three
+// and 65 % of four, and none picked better than two (20 rungs, 2026-11-17).
+private const val RaceSize = 2
 private const val MaxRaces = 2
 // At this share of the bitrate or more, a passing link plays smoothly.
 private const val SmoothShare = 1.5

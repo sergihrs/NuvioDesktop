@@ -143,14 +143,13 @@ class BestLinkFinderTest {
     }
 
     @Test
-    fun aRaceTakesTheTopThreeOrJoinsTheNextResolutionsBestTwo() {
+    fun aRaceTakesTheTopTwoOrFillsUpFromTheNextResolution() {
         val uhd = List(4) { target("u$it", DebridStreamResolution.P2160) }
         val hd = List(4) { target("h$it", DebridStreamResolution.P1080) }
 
-        assertEquals(uhd.take(3), nextRace(listOf(uhd, hd), emptySet()))
-        assertEquals(uhd.take(2) + hd.take(2), nextRace(listOf(uhd.take(2), hd), emptySet()))
-        assertEquals(uhd.take(1) + hd.take(2), nextRace(listOf(uhd.take(1), hd), emptySet()))
-        assertEquals(hd.drop(2), nextRace(listOf(uhd.take(1), hd), (uhd.take(1) + hd.take(2)).map { it.infoHash }.toSet()))
+        assertEquals(uhd.take(2), nextRace(listOf(uhd, hd), emptySet()))
+        assertEquals(uhd.take(1) + hd.take(1), nextRace(listOf(uhd.take(1), hd), emptySet()))
+        assertEquals(hd.subList(1, 3), nextRace(listOf(uhd.take(1), hd), (uhd.take(1) + hd.take(1)).map { it.infoHash }.toSet()))
     }
 
     @Test
@@ -166,12 +165,12 @@ class BestLinkFinderTest {
 
     @Test
     fun withNoPassingLinkTheNextResolutionRacesAndALinkThatPassesThereWins() = runTest {
-        val uhd = List(3) { target("u$it", DebridStreamResolution.P2160) }
+        val uhd = List(2) { target("u$it", DebridStreamResolution.P2160) }
         val hd = List(3) { target("h$it", DebridStreamResolution.P1080) }
         val probe = FakeProbe { if (it.resolution == DebridStreamResolution.P1080) passing(it) else slow(it, 0.5) }
         val outcome = findBestLink(listOf(uhd, hd), memory(), null, {}, probe = probe::probe)
 
-        assertEquals(listOf(uhd, hd), probe.probed)
+        assertEquals(listOf(uhd, hd.take(2)), probe.probed)
         assertIs<FinderOutcome.Found>(outcome)
         assertEquals(hd[0], outcome.reading.target)
         assertFalse(outcome.buffered)
@@ -234,8 +233,8 @@ class BestLinkFinderTest {
 
     @Test
     fun aRaceRateTooLowEvenForItsShareOfTheLineDoesNotStartBuffering() = runTest {
-        // 1 % of the bitrate in a race of three: alone about 4 %, over 10 minutes to buffer.
-        val race = listOf(short, target("b"), target("c"))
+        // 1 % of the bitrate in a race of two: alone at most about 4 %, over 10 minutes to buffer.
+        val race = listOf(short, target("b"))
         val probe = FakeProbe(soloBitsPerSecond = 8_000_000.0) { slow(it, 0.01) }
 
         assertEquals(FinderOutcome.TooSlow, findBestLink(listOf(race), memory(), null, {}, probe = probe::probe))
