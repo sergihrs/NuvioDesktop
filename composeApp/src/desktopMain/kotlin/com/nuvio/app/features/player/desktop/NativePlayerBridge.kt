@@ -62,9 +62,6 @@ internal object NativePlayerBridge {
     ): Long
 
     external fun dispose(handle: Long)
-
-    /** Linux only: disposes every live player; run before the process exits. */
-    external fun disposeAll()
     external fun updateControls(handle: Long, controlsJson: String)
 
     /** macOS only: title, episode line, and poster for the system now-playing widget (Control Center). */
@@ -166,12 +163,9 @@ internal object NativePlayerBridge {
         if (DesktopHostOs.current == DesktopHostOs.LINUX) {
             Runtime.getRuntime().addShutdownHook(
                 Thread {
-                    // Players first: mpv must stop drawing before the exit
-                    // handlers unload EGL/Mesa (SIGTERM, e.g. logout).
-                    runCatching { disposeAll() }
                     runCatching { shutdownWebView2Warmup() }
                 }.apply {
-                    name = "nuvio-native-player-shutdown"
+                    name = "nuvio-webview2-warmup-shutdown"
                 }
             )
         }
