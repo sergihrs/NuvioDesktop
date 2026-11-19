@@ -14,6 +14,8 @@ import java.awt.image.BufferedImage
 
 internal class NativePlayerHost : Canvas() {
     var onPeerReady: (() -> Unit)? = null
+    /** Runs while the peer still exists, before AWT destroys its native window. */
+    var onPeerRemoving: (() -> Unit)? = null
     var onDisplayableChanged: ((Boolean) -> Unit)? = null
     var onFirstPaint: (() -> Unit)? = null
     var onFirstFullSizePaint: (() -> Unit)? = null
@@ -111,6 +113,7 @@ internal class NativePlayerHost : Canvas() {
     }
 
     override fun removeNotify() {
+        onPeerRemoving?.invoke()
         onDisplayableChanged?.invoke(false)
         firstPaintNotified = false
         firstFullSizePaintNotified = false

@@ -127,6 +127,12 @@ internal class NativePlayerController(
         }
     }
 
+    init {
+        if (DesktopHostOs.current == DesktopHostOs.LINUX) {
+            host.onPeerRemoving = { disposeBeforeHostWindowIsDestroyed() }
+        }
+    }
+
     fun attach(
         sourceUrl: String,
         sourceHeaders: Map<String, String>,
@@ -831,6 +837,21 @@ internal class NativePlayerController(
         if (!accepted) return
         host.onPeerReady = null
         disposePlayerHandle()
+    }
+
+    /**
+     * Linux: mpv draws into a child of the host's X window. If AWT destroys that window first (an episode switch
+     * replaces the host), mpv's own XDestroyWindow in its teardown fails with BadWindow right after mpv set Xlib's
+     * default error handler, which ends the app. So the player is torn down here, before the window goes, after any
+     * teardown already running. Not while the app exits: that keeps its old order.
+     */
+    private fun disposeBeforeHostWindowIsDestroyed() {
+        if (DesktopAppExit.inProgress) return
+        awaitThreadCompletion(disposeInFlight, "native teardown")
+        val current = detachPlayerHandle()
+        if (current == 0L) return
+        runCatching { nativeDispose(current) }
+            .onFailure { error -> recordTerminalDisposeFailure(error, "host removal", current) }
     }
 
     private fun cancelPendingAttachment() {

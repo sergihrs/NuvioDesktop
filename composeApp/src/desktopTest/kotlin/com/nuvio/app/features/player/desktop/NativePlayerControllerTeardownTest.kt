@@ -20,6 +20,64 @@ private val failNativeCreate: NativePlayerCreate = { _, _, _, _, _, _, _, _, _ -
 
 class NativePlayerControllerTeardownTest {
     @Test
+    fun hostWindowRemovalDisposesThePlayerBeforeReturning() {
+        if (DesktopHostOs.current != DesktopHostOs.LINUX) return
+        val disposed = Collections.synchronizedList(mutableListOf<Long>())
+        val host = NativePlayerHost()
+        val controller = NativePlayerController(host = host, nativeCreate = failNativeCreate, nativeDispose = { disposed += it })
+        controller.setNativeHandleForTest(7L)
+
+        assertNotNull(host.onPeerRemoving).invoke()
+
+        assertEquals(listOf(7L), disposed.toList())
+        controller.dispose()
+        assertEquals(listOf(7L), disposed.toList(), "the handle is gone; a later dispose must not free it again")
+    }
+
+    @Test
+    fun hostWindowRemovalWaitsForATeardownAlreadyRunning() {
+        if (DesktopHostOs.current != DesktopHostOs.LINUX) return
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val allowTeardown = CountDownLatch(1)
+        val host = NativePlayerHost()
+        val controller = NativePlayerController(host = host, nativeCreate = failNativeCreate, nativeDispose = {})
+        val running = thread(start = false) {
+            allowTeardown.await()
+            events += "earlier teardown done"
+        }
+        controller.setDisposeInFlightForTest(running)
+        running.start()
+        val removal = thread {
+            assertNotNull(host.onPeerRemoving).invoke()
+            events += "host window may go"
+        }
+
+        removal.join(300)
+        assertTrue(removal.isAlive, "the removal must wait for the running teardown")
+        allowTeardown.countDown()
+        removal.join(2_000)
+
+        assertEquals(listOf("earlier teardown done", "host window may go"), events.toList())
+    }
+
+    @Test
+    fun hostWindowRemovalLeavesThePlayerToTheExitPathWhileTheAppExits() {
+        if (DesktopHostOs.current != DesktopHostOs.LINUX) return
+        val disposed = Collections.synchronizedList(mutableListOf<Long>())
+        val host = NativePlayerHost()
+        val controller = NativePlayerController(host = host, nativeCreate = failNativeCreate, nativeDispose = { disposed += it })
+        controller.setNativeHandleForTest(9L)
+        setAppExitingForTest(true)
+        try {
+            assertNotNull(host.onPeerRemoving).invoke()
+        } finally {
+            setAppExitingForTest(false)
+        }
+
+        assertTrue(disposed.isEmpty())
+    }
+
+    @Test
     fun completesNavigationOnlyAfterNativeHandleIsDisposed() {
         val events = Collections.synchronizedList(mutableListOf<String>())
         val released = CountDownLatch(1)
@@ -876,5 +934,12 @@ private fun NativePlayerController.addCreateInFlightForTest(value: Thread) {
     javaClass.getDeclaredField("createsInFlight").also { field ->
         field.isAccessible = true
         (field.get(this) as MutableSet<Thread>) += value
+    }
+}
+
+private fun setAppExitingForTest(value: Boolean) {
+    DesktopAppExit::class.java.getDeclaredField("inProgress").also { field ->
+        field.isAccessible = true
+        field.setBoolean(null, value)
     }
 }
