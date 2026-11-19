@@ -44,8 +44,8 @@ internal data class PreparedNextEpisode(val videoId: String, val stream: StreamI
 internal data class NextEpisodeBuffering(val videoId: String, val progress: BufferProgress)
 
 /**
- * Prepares the next episode's link [PrepareLeadMs] before the credits (where the skip data puts them, else
- * [FallbackCreditsMs] before the end), so the next episode starts at once even when the credits are skipped. This
+ * Prepares the next episode's link [PrepareLeadMs] before the credits (where the skip data puts them inside this file,
+ * else [FallbackCreditsMs] before the end), so the next episode starts at once even when the credits are skipped. This
  * episode's own torrent, when it holds the next one and passes the same rules as any link, leads and is judged by
  * what the player read from it: its engine is already in the swarm, and it keeps one stream per torrent, so the next
  * file can only be read once this one's stream ends. Otherwise the links of the same queue as a play from the details
@@ -59,8 +59,7 @@ internal fun PlayerScreenRuntime.maybePrepareNextEpisode() {
     if (!P2pSettingsRepository.uiState.value.p2pEnabled) return
     val durationMs = playbackSnapshot.durationMs
     if (durationMs <= 0L || isShortPlaceholderDuration(durationMs)) return
-    val creditsStartMs = skipIntervals
-        .filter { it.type in PlayerNextEpisodeRules.OUTRO_SEGMENT_TYPES }
+    val creditsStartMs = PlayerNextEpisodeRules.outrosWithin(skipIntervals, durationMs)
         .minOfOrNull { (it.startTime * 1_000).toLong() }
         ?: (durationMs - FallbackCreditsMs)
     if (playbackSnapshot.positionMs < creditsStartMs - PrepareLeadMs) return
