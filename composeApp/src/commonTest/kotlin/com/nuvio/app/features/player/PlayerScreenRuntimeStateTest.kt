@@ -37,6 +37,17 @@ class PlayerScreenRuntimeStateTest {
     }
 
     @Test
+    fun loadingAfterASeekIntoTheCreditsKeepsTheNextEpisodeThreshold() {
+        val runtime = PlayerScreenRuntime(testPlayerScreenArgs())
+        val seekingIntoCredits = PlayerPlaybackSnapshot(isLoading = true, positionMs = 120_900L, durationMs = 121_000L)
+        runtime.updatePlaybackSnapshot(seekingIntoCredits)
+        assertFalse(runtime.isAtNextEpisodeThreshold())
+
+        runtime.initialLoadCompleted = true
+        assertTrue(runtime.isAtNextEpisodeThreshold())
+    }
+
+    @Test
     fun shortErrorClipsDoNotStartOrCompleteScrobbling() = runTest {
         val runtime = PlayerScreenRuntime(testPlayerScreenArgs()).apply { scope = backgroundScope }
         runtime.updatePlaybackSnapshot(PlayerPlaybackSnapshot(

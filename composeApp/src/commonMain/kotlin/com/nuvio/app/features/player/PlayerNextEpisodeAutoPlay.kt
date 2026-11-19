@@ -26,7 +26,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
-    if (playbackSnapshotKey != activePlaybackKey || playbackSnapshot.isLoading ||
+    // Loading after a seek keeps the card, like the skip prompt; only an episode that has not played yet waits.
+    if (playbackSnapshotKey != activePlaybackKey || (playbackSnapshot.isLoading && !initialLoadCompleted) ||
         !initialSeekApplied || isScrubbingTimeline || errorMessage != null ||
         isShortPlaceholderDuration(playbackSnapshot.durationMs)
     ) return false
