@@ -291,6 +291,10 @@ internal class PlayerScreenRuntime(
     var nextEpisodePlayNow = false
     // The fastest the playing torrent has downloaded since its stream started.
     var torrentPeakDownloadSpeed = 0L
+    // The links this playback started with, while one is being tried or buffers.
+    var linkTries by mutableStateOf(args.linkTries.takeIf { it.isNotEmpty() }?.let(::LinkTries))
+    // Starts the torrent stream again when the same link is played anew.
+    var p2pStreamRestarts by mutableStateOf(0)
     var pendingP2pSwitch by mutableStateOf<PendingPlayerP2pSwitch?>(null)
     var credentialRefreshJob by mutableStateOf<Job?>(null)
     var credentialRefreshAttemptedSourceUrl by mutableStateOf<String?>(null)

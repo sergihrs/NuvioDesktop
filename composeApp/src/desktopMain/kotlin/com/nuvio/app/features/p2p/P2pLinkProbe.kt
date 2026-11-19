@@ -9,13 +9,13 @@ import com.nuvio.app.features.streams.Keep
 import com.nuvio.app.features.streams.LinkProbeSample
 import com.nuvio.app.features.streams.LinkProbeTarget
 import com.nuvio.app.features.streams.LinkReading
-import com.nuvio.app.features.streams.ProbeWindowMs
-import com.nuvio.app.features.streams.probeBudgetBytes
+import com.nuvio.app.features.streams.rateSinceFirstByte
 import com.nuvio.app.features.streams.readLinkProbe
 import com.nuvio.engine.NuvioEngine
 import com.nuvio.engine.NuvioStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -36,24 +37,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val SAMPLE_INTERVAL_MS = 1_000L
-// No tracker or DHT answer by then on any engine: no network, so no link can be found.
+// No tracker or DHT answer by then: no network, so no link can be found.
 private const val OFFLINE_AFTER_MS = 8_000L
 
 /**
- * Probes torrents side by side, each on an engine of its own (an engine reports its peers for all its torrents
- * together), with upload disabled. Each probe reads its file from the start through the engine's loopback URL, as
- * playback does, so the engine fetches the head pieces first. Every probe reads for the window, or until it has read
- * its budget, after which a faster swarm would score no better; stopping it also frees the line for the others. All
- * probes end early only when no tracker or peer answers at all. The kept link's engine stays and reads on.
+ * Tries a torrent on an engine of its own (an engine reports its peers for all its torrents together), with upload
+ * disabled. It reads its file from the start through the engine's loopback URL, as playback does, so the engine
+ * fetches the head pieces first, until the link passes or its window ends; it ends early when no tracker or peer
+ * answers at all. A kept link's engine stays and reads on.
  *
  * Probes live in a folder of the cache that is emptied at startup and on exit, so nothing they fetched outlives the
  * app unless playback took it over.
  */
 internal object P2pLinkProbe {
     private val log = Logger.withTag("P2pLinkProbe")
-    private val httpClient: HttpClient = HttpClient.newHttpClient()
     private val probeRoot = DesktopStorage.cacheDir.resolve("nuvio-link-probe").toFile()
-    private val races = AtomicInteger()
+    private val probes = AtomicInteger()
 
     // Parked pieces waiting for their playback, by info hash.
     private val prepared = ConcurrentHashMap<String, PreparedPayload>()
@@ -67,50 +66,36 @@ internal object P2pLinkProbe {
         Thread({ probeRoot.deleteRecursively() }, "nuvio-link-probe-cleanup").start()
     }
 
-    suspend fun probe(
-        targets: List<LinkProbeTarget>,
-        windowMs: Long,
-        aheadSeconds: Int,
-        onReadings: (List<LinkReading>) -> Unit,
-        keep: (List<LinkReading>) -> Keep?,
-    ): List<LinkReading> = withContext(Dispatchers.IO) {
-        P2pSettingsRepository.ensureLoaded()
-        val raceDirectory = File(probeRoot, "race-${races.incrementAndGet()}")
-        val probes = targets.mapIndexed { index, target ->
-            Probe(target, File(raceDirectory, index.toString()), aheadSeconds)
-        }
-        try {
-            coroutineScope {
-                probes.forEach { it.start(this) }
-                val startedAtMs = nowMs()
-                while (nowMs() - startedAtMs < windowMs && probes.any(Probe::isReading)) {
-                    delay(SAMPLE_INTERVAL_MS)
-                    val elapsedMs = nowMs() - startedAtMs
-                    probes.forEach { it.sample(elapsedMs) }
-                    onReadings(probes.map { it.reading(finished = false) })
-                    if (elapsedMs >= OFFLINE_AFTER_MS && probes.none { it.reachedNetwork() }) break
+    suspend fun probe(target: LinkProbeTarget, windowMs: Long, keep: (LinkReading) -> Keep?): LinkReading =
+        withContext(Dispatchers.IO) {
+            P2pSettingsRepository.ensureLoaded()
+            val probe = Probe(target, File(probeRoot, "probe-${probes.incrementAndGet()}"))
+            try {
+                coroutineScope {
+                    probe.start(this)
+                    val startedAtMs = nowMs()
+                    while (nowMs() - startedAtMs < windowMs && probe.isReading) {
+                        delay(SAMPLE_INTERVAL_MS)
+                        val elapsedMs = nowMs() - startedAtMs
+                        probe.sample(elapsedMs)
+                        if (probe.reading(finished = false).passes) break
+                        if (elapsedMs >= OFFLINE_AFTER_MS && !probe.reachedNetwork()) break
+                    }
+                    val reading = probe.reading(finished = true)
+                    keep(reading)?.let { kept ->
+                        probe.readOn(startedAtMs, kept.readOn)
+                        probe.stop()
+                        if (kept.park) probe.park() else probe.handOver()
+                    }
+                    reading
                 }
-                val readings = probes.map { it.reading(finished = true) }
-                val kept = keep(readings)
-                val keptProbe = kept?.let { probes.first { probe -> probe.target === it.reading.target } }
-                probes.filter { it !== keptProbe }.forEach { it.stop() }
-                if (kept != null && keptProbe != null) {
-                    keptProbe.readOn(this, startedAtMs, kept.readOn)
-                    keptProbe.stop()
-                    if (kept.park) keptProbe.park() else keptProbe.handOver()
+            } finally {
+                withContext(NonCancellable) {
+                    probe.stop()
+                    if (prepared.values.none { it.directory == probe.directory }) probe.directory.deleteRecursively()
                 }
-                readings
-            }
-        } finally {
-            withContext(NonCancellable) {
-                probes.forEach { it.stop() }
-                raceDirectory.listFiles()?.filter { dir -> prepared.values.none { it.directory == dir } }
-                    ?.forEach { it.deleteRecursively() }
-                // Only once empty.
-                raceDirectory.delete()
             }
         }
-    }
 
     /** Moves parked pieces of a torrent into the stream cache, for the playback that starts it now. */
     suspend fun adoptPrepared(infoHash: String): Boolean {
@@ -118,39 +103,56 @@ internal object P2pLinkProbe {
         return P2pStreamingEngine.adoptPayload(payload.torrentId, payload.payload).also { adopted ->
             if (!adopted) log.i { "Pre-buffered pieces of ${infoHash.take(12)} not kept: the stream cache has the torrent" }
             payload.directory.deleteRecursively()
-            // Its race's folder, once nothing else is in it.
-            payload.directory.parentFile.delete()
+        }
+    }
+
+    /**
+     * Reads the playing stream at [url] from [fromByte] while [keepReading] says so, asked every second. The read is
+     * not waited for once it ends: a read blocked on a piece of the playing engine ends only when the piece comes.
+     */
+    suspend fun readAhead(url: String, fromByte: Long, keepReading: (Long, Double) -> Boolean) {
+        val reader = RangeReader(url, fromByte)
+        val reading = readerScope.launch { reader.read() }
+        val samples = mutableListOf<LinkProbeSample>()
+        val startedAtMs = nowMs()
+        try {
+            do {
+                delay(SAMPLE_INTERVAL_MS)
+                samples += LinkProbeSample(nowMs() - startedAtMs, reader.receivedBytes, 0)
+            } while (keepReading(reader.receivedBytes, rateSinceFirstByte(samples)))
+        } finally {
+            reader.close()
+            reading.cancel()
         }
     }
 
     private class PreparedPayload(val torrentId: String, val directory: File, val payload: File)
 
-    private class Probe(val target: LinkProbeTarget, val directory: File, val aheadSeconds: Int) {
+    private class Probe(val target: LinkProbeTarget, val directory: File) {
         private val samples = mutableListOf<LinkProbeSample>()
-        private val receivedBytes = AtomicLong()
-
-        @Volatile
-        private var budgetBytes = target.probeBudgetBytes(ProbeWindowMs)
 
         @Volatile
         private var engine: NuvioEngine? = null
 
         @Volatile
-        private var stream: NuvioStream? = null
+        private var reader: RangeReader? = null
 
         @Volatile
         private var torrentId: String? = null
+
+        @Volatile
+        private var stream: NuvioStream? = null
         private var pieceBytes: Long? = null
 
         @Volatile
         private var episodeFiles: Map<EpisodeKey, EpisodeFile> = emptyMap()
-        private var reader: Job? = null
+        private var job: Job? = null
 
-        val isReading: Boolean get() = reader?.isActive == true
+        val isReading: Boolean get() = job?.isActive == true
 
-        /** Joins the swarm and reads the file from its start until the budget is read. */
+        /** Joins the swarm and reads the file from its start. */
         fun start(scope: CoroutineScope) {
-            reader = scope.launch {
+            job = scope.launch {
                 try {
                     val activeEngine = createEngine().also { engine = it }
                     val id = activeEngine.addMagnet(
@@ -161,7 +163,7 @@ internal object P2pLinkProbe {
                     stream = activeStream
                     episodeFiles = runCatching { episodeFiles(activeEngine.files(id).map { it.index to it.path }) }
                         .getOrDefault(emptyMap())
-                    read(activeStream)
+                    RangeReader(activeStream.url, 0).also { reader = it }.read()
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (error: Exception) {
@@ -170,43 +172,16 @@ internal object P2pLinkProbe {
             }
         }
 
-        /** Reads on without a budget while [keepReading] says so, asked every second. */
-        suspend fun readOn(scope: CoroutineScope, startedAtMs: Long, keepReading: (Long, Double) -> Boolean) {
-            budgetBytes = Long.MAX_VALUE
-            // Its window's read ended at the budget.
-            if (!isReading) stream?.let { activeStream -> reader = scope.launch { read(activeStream) } }
-            // Its rate since its first byte: steadier than its last seconds, which jump with each piece.
-            while (keepReading(receivedBytes.get(), reading(finished = false).bitsPerSecond)) {
+        /** Reads on while [keepReading] says so, asked every second with the bytes held and the rate. */
+        suspend fun readOn(startedAtMs: Long, keepReading: (Long, Double) -> Boolean) {
+            while (keepReading(reader?.receivedBytes ?: 0L, reading(finished = false).bitsPerSecond)) {
                 delay(SAMPLE_INTERVAL_MS)
                 sample(nowMs() - startedAtMs)
             }
         }
 
-        /** Reads the file from where it stands until the budget is read; the engine ends a response on a slow piece. */
-        private suspend fun read(activeStream: NuvioStream) {
-            while (currentCoroutineContext().isActive && receivedBytes.get() < budgetBytes) {
-                val request = HttpRequest.newBuilder(URI(activeStream.url))
-                    .header("Range", "bytes=${receivedBytes.get()}-")
-                    .GET()
-                    .build()
-                try {
-                    httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream()).body().use { input ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        while (currentCoroutineContext().isActive && receivedBytes.get() < budgetBytes) {
-                            val count = input.read(buffer)
-                            if (count < 0) return
-                            receivedBytes.addAndGet(count.toLong())
-                        }
-                    }
-                } catch (error: IOException) {
-                    log.d { "Probe read of ${target.infoHash.take(12)} ended early: ${error.message}" }
-                }
-            }
-        }
-
         suspend fun sample(elapsedMs: Long) {
             val activeEngine = engine ?: return
-            val stats = activeEngine.stats.value
             stream?.let { activeStream ->
                 runCatching { activeEngine.currentStreamStats(activeStream.id) }.getOrNull()
                     ?.takeIf { it.activeDemands > 0 && it.primaryDemandEnd > it.primaryDemandStart }
@@ -218,12 +193,11 @@ internal object P2pLinkProbe {
                         pieceBytes = maxOf(pieceBytes ?: 0L, piece)
                     }
             }
+            val stats = activeEngine.stats.value
             synchronized(samples) {
                 samples += LinkProbeSample(
                     elapsedMs = elapsedMs,
-                    receivedBytes = receivedBytes.get(),
-                    deliveringPeers = stats.downloadingPeers,
-                    connectedSeeds = stats.connectedSeeds,
+                    receivedBytes = reader?.receivedBytes ?: 0L,
                     networkReplies = stats.trackerReplyEvents + stats.dhtReplyEvents,
                 )
             }
@@ -232,7 +206,7 @@ internal object P2pLinkProbe {
         fun reachedNetwork(): Boolean = synchronized(samples) { samples.any { it.networkReplies > 0 } }
 
         fun reading(finished: Boolean): LinkReading =
-            readLinkProbe(target, synchronized(samples) { samples.toList() }, pieceBytes, episodeFiles, finished, aheadSeconds)
+            readLinkProbe(target, synchronized(samples) { samples.toList() }, pieceBytes, episodeFiles, finished)
 
         /** Leaves the pieces read for the stream that starts next. */
         suspend fun handOver() {
@@ -254,7 +228,8 @@ internal object P2pLinkProbe {
 
         /** Ends the read and the engine; a read blocked on a slow piece only ends when the engine goes. */
         suspend fun stop() = withContext(NonCancellable) {
-            reader?.cancel()
+            job?.cancel()
+            reader?.close()
             val activeEngine = engine
             engine = null
             try {
@@ -262,7 +237,7 @@ internal object P2pLinkProbe {
             } catch (error: Exception) {
                 log.w(error) { "Error shutting down a probe engine" }
             }
-            reader?.join()
+            job?.join()
         }
 
         private fun createEngine(): NuvioEngine {
@@ -280,6 +255,52 @@ internal object P2pLinkProbe {
             )
         }
     }
+
+    /**
+     * Reads an engine stream's file from [fromByte] on, as a player does; the engine ends a response on a slow piece,
+     * so it asks again from where it stands. Closing it ends a read blocked on a piece.
+     */
+    private class RangeReader(private val url: String, private val fromByte: Long) {
+        private val received = AtomicLong()
+
+        @Volatile
+        private var input: InputStream? = null
+
+        @Volatile
+        private var closed = false
+
+        val receivedBytes: Long get() = received.get()
+
+        suspend fun read() {
+            while (currentCoroutineContext().isActive && !closed) {
+                val request = HttpRequest.newBuilder(URI(url))
+                    .header("Range", "bytes=${fromByte + received.get()}-")
+                    .GET()
+                    .build()
+                try {
+                    httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream()).body().use { body ->
+                        input = body
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (currentCoroutineContext().isActive && !closed) {
+                            val count = body.read(buffer)
+                            if (count < 0) return
+                            received.addAndGet(count.toLong())
+                        }
+                    }
+                } catch (error: IOException) {
+                    log.d { "Read of $url ended early: ${error.message}" }
+                }
+            }
+        }
+
+        fun close() {
+            closed = true
+            runCatching { input?.close() }
+        }
+    }
+
+    private val httpClient: HttpClient = HttpClient.newHttpClient()
+    private val readerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun nowMs(): Long = System.nanoTime() / 1_000_000L
 }

@@ -5,10 +5,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * What probes and playback learned about torrents, so a later list (the next episode, the same title again) skips
- * links found dead, plays proven ones without a probe, and ranks down torrents with big pieces. A verdict holds for a
- * while only: swarms change. Per show, it also keeps the proven torrent that holds more episodes (a pack) with its
- * file for each episode, so the next one plays from it at once.
+ * What tries and playback learned about torrents, so a later list (the next episode, the same title again) skips links
+ * found dead and ranks down torrents with big pieces. A verdict holds for a while only: swarms change. Per show, it
+ * also keeps the proven torrent that holds more episodes (a pack) with its file for each episode, so the next one tries
+ * it first.
  */
 internal class LinkMemory(
     private val load: () -> String?,
@@ -28,20 +28,16 @@ internal class LinkMemory(
     /** The piece size, once known: it never changes for a torrent. */
     fun pieceBytes(infoHash: String): Long? = link(infoHash)?.pieceBytes
 
-    /** Remembers a race: the links that passed are proven, those that sent nothing while the network answered dead. */
-    fun remember(readings: List<LinkReading>) = update { links, packs ->
+    /** Remembers a try: a link that passed is proven, one that sent nothing while the network answered dead. */
+    fun remember(reading: LinkReading) = update { links, packs ->
         val at = now()
-        val updated = links.toMutableMap()
-        readings.forEach { reading ->
-            val hash = reading.target.infoHash
-            val known = updated[hash] ?: RememberedLink()
-            updated[hash] = known.copy(
-                provenAtMs = if (reading.passes) at else known.provenAtMs,
-                deadAtMs = if (reading.verdict == LinkVerdict.NO_PEERS) at else known.deadAtMs,
-                pieceBytes = reading.pieceBytes ?: known.pieceBytes,
-            )
-        }
-        updated to packs
+        val hash = reading.target.infoHash
+        val known = links[hash] ?: RememberedLink()
+        links + (hash to known.copy(
+            provenAtMs = if (reading.passes) at else known.provenAtMs,
+            deadAtMs = if (reading.verdict == LinkVerdict.NO_PEERS) at else known.deadAtMs,
+            pieceBytes = reading.pieceBytes ?: known.pieceBytes,
+        )) to packs
     }
 
     /** Marks a link proven again: it just played, or pre-buffered, as fast as it needs. */
@@ -54,11 +50,10 @@ internal class LinkMemory(
      * Remembers the link [found] as the pack [showId] plays from, with its file for each episode: when it holds more
      * than one, and its name fits the show.
      */
-    fun rememberPack(showId: String, found: LinkReading) {
-        val stream = found.target.stream
-        val episodeFiles = found.episodeFiles
+    fun rememberPack(showId: String, found: LinkProbeTarget, episodeFiles: Map<EpisodeKey, EpisodeFile>) {
+        val stream = found.stream
         val infoHash = stream.p2pInfoHash ?: return
-        if (episodeFiles.size < 2 || found.target.doubtful) return
+        if (episodeFiles.size < 2 || found.doubtful) return
         update { links, packs ->
             val pack = RememberedPack(
                 infoHash = infoHash,
@@ -116,8 +111,8 @@ internal class LinkMemory(
 
     companion object {
         // Proven for 3 hours: an evening's episodes, re-checked by the next episode's pre-buffer each time. Longer
-        // would play links whose seeders have left without a probe; a stale "proven" costs a stall, a stale "dead"
-        // only a probe, so dead is forgotten sooner.
+        // would lead with links whose seeders have left; a stale "proven" costs a failed try, a stale "dead" a link
+        // never tried, so dead is forgotten sooner.
         const val ProvenForMs = 3 * 60 * 60 * 1000L
         const val DeadForMs = 30 * 60 * 1000L
         private const val MaxLinks = 500

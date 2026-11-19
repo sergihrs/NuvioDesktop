@@ -122,6 +122,13 @@ actual object P2pStreamingEngine {
         }
     }
 
+    /** The files of a torrent the stream engine holds, by index and path; none when it does not hold it. */
+    internal suspend fun files(infoHash: String): List<Pair<Int, String>> = withContext(Dispatchers.IO) {
+        val hash = canonicalP2pInfoHash(infoHash)
+        val activeEngine = engine?.takeIf { hash in knownTorrentIds } ?: return@withContext emptyList()
+        activeEngine.files(hash).map { it.index to it.path }
+    }
+
     actual fun stopStream() {
         scheduleStop(shutdownEngine = false)
     }

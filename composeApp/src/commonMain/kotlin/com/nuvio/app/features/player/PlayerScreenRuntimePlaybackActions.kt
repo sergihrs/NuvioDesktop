@@ -124,6 +124,7 @@ internal fun PlayerScreenRuntime.currentLaunch(launch: PlayerLaunch): PlayerLaun
         subtitleVideoParams = activeSubtitleVideoParams,
         initialPositionMs = positionMs ?: activeInitialPositionMs,
         initialProgressFraction = activeInitialProgressFraction.takeIf { positionMs == null },
+        linkTries = linkTries?.left.orEmpty(),
     )
 }
 

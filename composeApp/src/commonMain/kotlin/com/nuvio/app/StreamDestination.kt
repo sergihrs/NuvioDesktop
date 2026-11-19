@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import co.touchlab.kermit.Logger
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.nuvio
@@ -65,8 +66,15 @@ import com.nuvio.app.features.streams.LocalStreamRuntimeMinutes
 import com.nuvio.app.features.streams.EpisodeKey
 import com.nuvio.app.features.streams.ExpectedRelease
 import com.nuvio.app.features.streams.LinkProbe
+import com.nuvio.app.features.streams.LinkProbeTarget
 import com.nuvio.app.features.streams.LocalExpectedRelease
+import com.nuvio.app.features.streams.bestLinkQueue
 import com.nuvio.app.features.streams.linkMemory
+import com.nuvio.app.features.streams.resolveStreamResumeState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import com.nuvio.app.features.streams.SharedStream
 
 private data class PendingP2pStreamOpen(
@@ -104,6 +112,15 @@ internal fun StreamDestination(
     var resolvingYouTubeStream by rememberSaveable(route.launchId) { mutableStateOf(false) }
     var preparingServerStream by remember(route.launchId) { mutableStateOf(false) }
     var pendingP2pStreamOpen by remember { mutableStateOf<PendingP2pStreamOpen?>(null) }
+    // Play goes straight to the player, which tries the best torrent links in place; the list shows only when there
+    // is none to try, or when the user came to pick one.
+    var findingLink by remember(route.launchId) {
+        mutableStateOf(
+            !launch.manualSelection && LinkProbe.isAvailable && P2pSettingsRepository.isVisible && p2pEnabled,
+        )
+    }
+    // The show's pack or the link played last time: tried first when the list has it and it passes the same rules.
+    var rememberedLink by remember(route.launchId) { mutableStateOf<String?>(null) }
     val shouldResolveEpisodeVideoId =
         launch.parentMetaId != null &&
             launch.seasonNumber != null &&
@@ -189,6 +206,7 @@ internal fun StreamDestination(
         resolvedResumePositionMs: Long?,
         resolvedResumeProgressFraction: Float?,
         replaceStreamRoute: Boolean,
+        linkTries: List<LinkProbeTarget> = emptyList(),
     ) {
         val infoHash = stream.p2pInfoHash ?: return
         val sentinelUrl = p2pSentinelUrl(infoHash, stream.p2pFileIdx)
@@ -251,6 +269,7 @@ internal fun StreamDestination(
             contentLanguage = resolveLaunchContentLanguage(),
             sourceFilename = stream.behaviorHints.filename,
             stream = stream,
+            linkTries = linkTries,
         )
 
         autoPlayNavigationStarted = replaceStreamRoute
@@ -305,22 +324,11 @@ internal fun StreamDestination(
         if (reuseHandled) return@LaunchedEffect
         reuseHandled = true
         if (launch.manualSelection) return@LaunchedEffect
-        // The show's proven pack holds this episode: it plays from it at once, without a list or a race.
         val season = launch.seasonNumber
         val episode = launch.episodeNumber
-        if (LinkProbe.isAvailable && season != null && episode != null) {
-            linkMemory.packStream(launch.parentMetaId ?: effectiveVideoId, EpisodeKey(season, episode))?.let { pack ->
-                requestOrOpenP2pStream(
-                    stream = pack,
-                    resolvedResumePositionMs = launch.resumePositionMs,
-                    resolvedResumeProgressFraction = launch.resumeProgressFraction,
-                    forceExternal = false,
-                    forceInternal = true,
-                    isAutoPlay = true,
-                )
-                reuseNavigated = true
-                return@LaunchedEffect
-            }
+        if (findingLink && season != null && episode != null) {
+            rememberedLink = linkMemory.packStream(launch.parentMetaId ?: effectiveVideoId, EpisodeKey(season, episode))
+                ?.p2pInfoHash
         }
         if (!playerSettings.streamReuseLastLinkEnabled) return@LaunchedEffect
         val cacheKey = StreamLinkCacheRepository.contentKey(
@@ -333,6 +341,10 @@ internal fun StreamDestination(
         val maxAgeMs = playerSettings.streamReuseLastLinkCacheHours * 60L * 60L * 1000L
         val cached = StreamLinkCacheRepository.getValid(cacheKey, maxAgeMs)
         if (cached != null) {
+            if (cached.url.isBlank() && !cached.infoHash.isNullOrBlank() && findingLink) {
+                rememberedLink = rememberedLink ?: cached.infoHash
+                return@LaunchedEffect
+            }
             if (cached.url.isBlank() && !cached.infoHash.isNullOrBlank()) {
                 val cachedStream = StreamItem(
                     name = cached.streamName,
@@ -430,7 +442,7 @@ internal fun StreamDestination(
         episode = launch.episodeNumber,
         manualSelection = launch.manualSelection,
     )
-    val showLoadingScreen = autoPlayNavigationStarted || resolvingDebridStream || resolvingYouTubeStream || preparingServerStream || streamsUiState.shouldShowAutoPlayLoading(
+    val showLoadingScreen = autoPlayNavigationStarted || findingLink || resolvingDebridStream || resolvingYouTubeStream || preparingServerStream || streamsUiState.shouldShowAutoPlayLoading(
         expectedRequestToken = expectedStreamsRequestToken,
         settings = playerSettings,
         manualSelection = launch.manualSelection,
@@ -448,9 +460,11 @@ internal fun StreamDestination(
         expectedStreamsRequestToken,
         reuseHandled,
         launch.manualSelection,
+        findingLink,
     ) {
         if (!reuseHandled) return@LaunchedEffect
         if (launch.manualSelection) return@LaunchedEffect
+        if (findingLink) return@LaunchedEffect
         if (reuseNavigated) return@LaunchedEffect
         if (autoPlayHandled) return@LaunchedEffect
         if (streamsUiState.requestToken != expectedStreamsRequestToken) return@LaunchedEffect
@@ -813,6 +827,7 @@ internal fun StreamDestination(
     }
 
     // The stream list judges each stream's compression and name by it; the details screen has usually loaded it.
+    var metaLoaded by remember(launch.parentMetaId, effectiveVideoId) { mutableStateOf(false) }
     val meta by produceState<MetaDetails?>(null, launch.parentMetaId, effectiveVideoId) {
         val metaType = launch.parentMetaType ?: launch.type
         val metaId = launch.parentMetaId ?: effectiveVideoId
@@ -820,6 +835,7 @@ internal fun StreamDestination(
             ?: runCatching { MetaDetailsRepository.fetch(metaType, metaId) }
                 .onFailure { if (it is CancellationException) throw it }
                 .getOrNull()
+        metaLoaded = true
     }
     val runtimeMinutes = meta?.runtimeMinutes(launch.seasonNumber, launch.episodeNumber)
     val expectedRelease = remember(meta, launch.title, launch.seasonNumber, launch.episodeNumber) {
@@ -830,6 +846,52 @@ internal fun StreamDestination(
             year = meta?.releaseInfo?.take(4)?.toIntOrNull()?.takeIf { launch.seasonNumber == null },
             season = launch.seasonNumber,
             episode = launch.episodeNumber,
+        )
+    }
+
+    // Once the addons have answered, or a few seconds after the first torrents came, the best links play in turn.
+    LaunchedEffect(findingLink, reuseHandled, reuseNavigated, metaLoaded, expectedStreamsRequestToken) {
+        if (!findingLink || !reuseHandled || reuseNavigated || !metaLoaded) return@LaunchedEffect
+        val listed = StreamsRepository.uiState.first { state ->
+            state.requestToken == expectedStreamsRequestToken &&
+                (!state.isAnyLoading || state.groups.any { group -> group.streams.any { it.p2pInfoHash != null } })
+        }
+        if (listed.isAnyLoading) {
+            withTimeoutOrNull(FindLinkWaitMs) {
+                StreamsRepository.uiState.first { it.requestToken != expectedStreamsRequestToken || !it.isAnyLoading }
+            }
+        }
+        val streams = StreamsRepository.uiState.value.groups.flatMap { it.streams }
+        val queue = withContext(Dispatchers.Default) {
+            bestLinkQueue(streams, runtimeMinutes, expectedRelease, linkMemory, first = rememberedLink)
+        }
+        linkQueueLog.i {
+            "Links to try: " + queue.joinToString { link ->
+                "${link.resolution.label} ${link.infoHash.take(12)} ${link.neededBitsPerSecond.toLong() / 1000} kbit/s"
+            }
+        }
+        val first = queue.firstOrNull()
+        if (first == null) {
+            findingLink = false
+            return@LaunchedEffect
+        }
+        val resume = resolveStreamResumeState(
+            progress = WatchProgressRepository.progressForVideo(
+                videoId = effectiveVideoId,
+                parentMetaId = launch.parentMetaId,
+                seasonNumber = launch.seasonNumber,
+                episodeNumber = launch.episodeNumber,
+            ),
+            initialPositionMs = launch.resumePositionMs,
+            initialProgressFraction = launch.resumeProgressFraction,
+            startFromBeginning = launch.startFromBeginning,
+        )
+        openP2pStream(
+            stream = first.stream,
+            resolvedResumePositionMs = resume.positionMs,
+            resolvedResumeProgressFraction = resume.progressFraction,
+            replaceStreamRoute = true,
+            linkTries = queue,
         )
     }
 
@@ -915,3 +977,8 @@ internal fun StreamDestination(
         }
     }
 }
+
+// How long the link search waits for slower addons once the first torrents are listed.
+private const val FindLinkWaitMs = 3_000L
+
+private val linkQueueLog = Logger.withTag("LinkQueue")

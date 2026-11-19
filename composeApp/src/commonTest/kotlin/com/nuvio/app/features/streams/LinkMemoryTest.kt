@@ -24,19 +24,19 @@ class LinkMemoryTest {
 
     @Test
     fun aDeadLinkIsForgottenAfterHalfAnHourAndProvingItClearsIt() {
-        memory.remember(listOf(silent()))
+        memory.remember(silent())
         assertTrue(memory.isDead(hash))
         nowMs += LinkMemory.DeadForMs
         assertFalse(memory.isDead(hash))
 
-        memory.remember(listOf(silent()))
+        memory.remember(silent())
         memory.prove(hash)
         assertFalse(memory.isDead(hash))
     }
 
     @Test
     fun aPieceSizeIsKeptForGoodAndSurvivesAReload() {
-        memory.remember(listOf(silent().copy(pieceBytes = 16L shl 20)))
+        memory.remember(silent().copy(pieceBytes = 16L shl 20))
         nowMs += 30 * 24 * 60 * 60 * 1000L
 
         val reloaded = LinkMemory(load = { stored }, save = { stored = it }, now = { nowMs })
@@ -55,7 +55,7 @@ class LinkMemoryTest {
             addonId = "addon:torrentio",
         )
         val files = (1..3).associate { EpisodeKey(1, it) to EpisodeFile(it, "Show.S01E0$it.mkv") }
-        memory.rememberPack("tt1", found(stream, files))
+        memory.rememberPack("tt1", target(stream), files)
         assertNull(memory.packStream("tt1", EpisodeKey(1, 2)))
 
         memory.prove(hash)
@@ -74,30 +74,29 @@ class LinkMemoryTest {
     fun aTorrentWithASingleEpisodeOrADoubtfulNameIsNoPack() {
         val stream = StreamItem(infoHash = hash, addonName = "Torrentio", addonId = "addon:torrentio")
         memory.prove(hash)
-        memory.rememberPack("tt1", found(stream, mapOf(EpisodeKey(1, 1) to EpisodeFile(0, "Show.S01E01.mkv"))))
+        memory.rememberPack("tt1", target(stream), mapOf(EpisodeKey(1, 1) to EpisodeFile(0, "Show.S01E01.mkv")))
         assertNull(memory.packStream("tt1", EpisodeKey(1, 1)))
 
         val files = (1..3).associate { EpisodeKey(1, it) to EpisodeFile(it, "Other.S01E0$it.mkv") }
-        memory.rememberPack("tt1", found(stream, files, doubtful = true))
+        memory.rememberPack("tt1", target(stream, doubtful = true), files)
         assertNull(memory.packStream("tt1", EpisodeKey(1, 2)))
     }
 
-    private fun silent(): LinkReading = found(StreamItem(addonName = "Torrentio", addonId = "addon:torrentio"), emptyMap())
+    // A reading of a link that sent nothing while the network answered.
+    private fun silent(): LinkReading = readLinkProbe(
+        target = target(StreamItem(addonName = "Torrentio", addonId = "addon:torrentio")),
+        samples = List(10) { LinkProbeSample((it + 1) * 1_000L, 0, networkReplies = 2) },
+        pieceBytes = null,
+        episodeFiles = emptyMap(),
+        finished = true,
+    )
 
-    // A reading of [stream] that sent nothing, with the episode files its torrent holds.
-    private fun found(stream: StreamItem, episodeFiles: Map<EpisodeKey, EpisodeFile>, doubtful: Boolean = false) =
-        readLinkProbe(
-            target = LinkProbeTarget(
-                stream = stream,
-                infoHash = hash,
-                resolution = DebridStreamResolution.P1080,
-                sizeBytes = 1L shl 30,
-                neededBitsPerSecond = 4_000_000.0,
-                doubtful = doubtful,
-            ),
-            samples = List(10) { LinkProbeSample((it + 1) * 1_000L, 0, 0, 0, networkReplies = 2) },
-            pieceBytes = null,
-            episodeFiles = episodeFiles,
-            finished = true,
-        )
+    private fun target(stream: StreamItem, doubtful: Boolean = false) = LinkProbeTarget(
+        stream = stream,
+        infoHash = hash,
+        resolution = DebridStreamResolution.P1080,
+        sizeBytes = 1L shl 30,
+        neededBitsPerSecond = 4_000_000.0,
+        doubtful = doubtful,
+    )
 }

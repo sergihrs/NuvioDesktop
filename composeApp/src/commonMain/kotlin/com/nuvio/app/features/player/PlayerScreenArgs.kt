@@ -52,4 +52,5 @@ internal data class PlayerScreenArgs(
     val sourceFilename: String? = null,
     val onOpenPartyMedia: (PartyMedia) -> Unit = {},
     val stream: com.nuvio.app.features.streams.StreamItem? = null,
+    val linkTries: List<com.nuvio.app.features.streams.LinkProbeTarget> = emptyList(),
 )

@@ -6,6 +6,7 @@ import com.nuvio.app.features.debrid.DebridStreamFacts
 import com.nuvio.app.features.debrid.DebridStreamMetadata
 import com.nuvio.app.features.debrid.DebridStreamPreferences
 import com.nuvio.app.features.debrid.DebridStreamResolution
+import com.nuvio.app.features.debrid.DebridStreamVisualTag
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -148,7 +149,10 @@ internal const val BigPieceBytes = 8L shl 20
 
 /**
  * A stream that can be recommended: it states its seeders and size, and is a sound encode of a known resolution.
- * Playing it takes [bitsPerSecond], its size over the runtime.
+ * Playing it takes [bitsPerSecond], its size over the runtime. A 2160p one whose list entry shows it is no real 4K
+ * is [fakeUhd]: an AI-made picture, a 1080p cut from a UHD source ("1080p" in its name too), or video under
+ * [RealUhdHevcMbps]. Of 241 2160p links read on 72 titles (2026-11-18), those three signals kept 164, every one of
+ * them 3840 wide at 10 Mbit/s or more, and dropped all the 1920-wide and starved ones.
  */
 internal class RankedStream private constructor(
     val stream: StreamItem,
@@ -159,6 +163,7 @@ internal class RankedStream private constructor(
     val bloated: Boolean,
     val doubtful: Boolean,
     val bigPieces: Boolean,
+    val fakeUhd: Boolean,
 ) {
     companion object {
         fun of(
@@ -171,7 +176,8 @@ internal class RankedStream private constructor(
             val seeders = stream.statedSeeders() ?: return null
             val size = facts.size ?: stream.statedSize() ?: return null
             val (starved, remux) = bitrateLimits[facts.resolution] ?: return null
-            if (stream.names().any { junkRegex.containsMatchIn(it) }) return null
+            val names = stream.names()
+            if (names.any { junkRegex.containsMatchIn(it) }) return null
             val bitsPerSecond = size * 8.0 / (runtimeMinutes * 60)
             val h264Equivalent = bitsPerSecond / 1_000_000 * (codecGain[facts.encode] ?: 1.0)
             if (h264Equivalent < starved) return null
@@ -184,8 +190,28 @@ internal class RankedStream private constructor(
                 bloated = h264Equivalent > remux,
                 doubtful = doubtful,
                 bigPieces = bigPieces,
+                fakeUhd = facts.resolution == DebridStreamResolution.P2160 && (
+                    DebridStreamVisualTag.AI in facts.visualTags ||
+                        names.any { it.contains("1080p", ignoreCase = true) } ||
+                        uhdVideoHevcMbps(bitsPerSecond, facts.encode) < RealUhdHevcMbps
+                    ),
             )
         }
+
+        /**
+         * The video's HEVC-equivalent Mbit/s from the file's rate, about a tenth of which is audio. A 2160p stream
+         * that names no codec counts as HEVC, as nearly all of them are.
+         */
+        private fun uhdVideoHevcMbps(bitsPerSecond: Double, encode: DebridStreamEncode): Double {
+            val hevcGain = codecGain.getValue(DebridStreamEncode.HEVC)
+            val gain = codecGain[encode] ?: if (encode == DebridStreamEncode.UNKNOWN) hevcGain else 1.0
+            return bitsPerSecond * VideoShare / 1_000_000 * gain / hevcGain
+        }
+
+        // Real 4K, untouched or encoded at crf 17 or better, ran from 12 Mbit/s up; the 6 Mbit/s re-encodes and the
+        // blocky 3.2 Mbit/s one checked by eye (Arcane S1E7) sat well under this.
+        private const val RealUhdHevcMbps = 10.0
+        private const val VideoShare = 0.9
 
         // H.264-equivalent Mbit/s: below the first the picture breaks up, above the second it is about a remux. The
         // 1080p floor sits a fifth under a 10-bit x265 re-encode (2.1 by its size and runtime) that scored VMAF 93,

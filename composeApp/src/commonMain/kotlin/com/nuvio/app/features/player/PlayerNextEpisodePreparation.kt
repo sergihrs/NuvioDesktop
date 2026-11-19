@@ -27,7 +27,7 @@ import com.nuvio.app.features.streams.linkWaitStatus
 import com.nuvio.app.features.streams.LinkProbe
 import com.nuvio.app.features.streams.LinkProbeTarget
 import com.nuvio.app.features.streams.StreamItem
-import com.nuvio.app.features.streams.bestLinkRungs
+import com.nuvio.app.features.streams.bestLinkQueue
 import com.nuvio.app.features.streams.findBestLink
 import com.nuvio.app.features.streams.linkMemory
 import com.nuvio.app.features.streams.noStallShare
@@ -46,12 +46,12 @@ internal data class NextEpisodeBuffering(val videoId: String, val progress: Buff
 /**
  * Prepares the next episode's link [PrepareLeadMs] before the credits (where the skip data puts them, else
  * [FallbackCreditsMs] before the end), so the next episode starts at once even when the credits are skipped. This
- * episode's own torrent, when it holds the next one, is judged by what the player read from it: its engine is
- * already in the swarm, and it keeps one stream per torrent, so the next file can only be read once this one's
- * stream ends. The other links race as on the stream screen, for a pass bar that counts the [PrebufferSeconds] of
- * video the winner then reads ahead; that also checks a link remembered as proven, which may have degraded. With no
- * link passing, the fastest one buffers on until it plays without a stall. A torrent stream of this episode still
- * downloading is left the line until the credits, so the preparation never stalls it.
+ * episode's own torrent, when it holds the next one and passes the same rules as any link, leads and is judged by
+ * what the player read from it: its engine is already in the swarm, and it keeps one stream per torrent, so the next
+ * file can only be read once this one's stream ends. Otherwise the links of the same queue as a play from the details
+ * screen are tried one at a time; the first to pass reads [PrebufferSeconds] of video ahead. With no link passing, the
+ * fastest one buffers on until it plays without a stall. A torrent stream of this episode still downloading is left
+ * the line until the credits, so the preparation never stalls it.
  */
 internal fun PlayerScreenRuntime.maybePrepareNextEpisode() {
     if (!LinkProbe.isAvailable || nextEpisodePreparedFor == activePlaybackKey) return
@@ -109,8 +109,19 @@ private suspend fun PlayerScreenRuntime.prepare(episode: MetaVideo, currentHash:
     }?.groups?.flatMap { it.streams } ?: return null
     val runtimeMinutes = playerMeta?.runtimeMinutes(season, number)
         ?: (playbackSnapshot.durationMs / 60_000L).toInt().takeIf { it > 0 }
-    val rungs = bestLinkRungs(streams, runtimeMinutes, expected, linkMemory)
-    rungs.flatten().firstOrNull { it.infoHash == currentHash && it.stream.namesEpisode(key) }?.let { own ->
+    val ownHash = streams.firstOrNull { it.p2pInfoHash == currentHash && it.namesEpisode(key) }?.p2pInfoHash
+    val queue = bestLinkQueue(
+        streams,
+        runtimeMinutes,
+        expected,
+        linkMemory,
+        first = ownHash ?: linkMemory.packStream(parentMetaId, key)?.p2pInfoHash,
+    )
+    log.i {
+        "Next episode S${season}E$number: ${queue.size} links to try" +
+            if (ownHash != null && queue.firstOrNull()?.infoHash != ownHash) ", the playing torrent left out" else ""
+    }
+    queue.firstOrNull()?.takeIf { it.infoHash == ownHash }?.let { own ->
         val streaming = P2pStreamingEngine.state.value as? P2pStreamingState.Streaming
         val keepsUp = streaming != null && ownTorrentKeepsUp(own, streaming.totalProgress, torrentPeakDownloadSpeed)
         log.i {
@@ -126,18 +137,15 @@ private suspend fun PlayerScreenRuntime.prepare(episode: MetaVideo, currentHash:
         }
     }
     val outcome = findBestLink(
-        rungs = rungs.map { rung -> rung.filter { it.infoHash != currentHash } }.filter { it.isNotEmpty() },
+        queue = queue.filter { it.infoHash != currentHash },
         memory = linkMemory,
-        episode = key,
-        onReadings = {},
         onBuffering = { progress -> nextEpisodeBuffering = NextEpisodeBuffering(episode.id, progress) },
         playNow = { nextEpisodePlayNow },
-        trustMemory = false,
         prebufferSeconds = PrebufferSeconds,
     )
     log.i { "Next episode S${season}E$number: ${outcome::class.simpleName}" }
     val found = outcome as? FinderOutcome.Found ?: return null
-    linkMemory.rememberPack(parentMetaId, found.reading)
+    linkMemory.rememberPack(parentMetaId, found.reading.target, found.reading.episodeFiles)
     return found.reading.target.stream
 }
 

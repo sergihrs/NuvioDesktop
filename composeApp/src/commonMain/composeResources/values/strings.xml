@@ -1846,14 +1846,8 @@
     <string name="streams_no_direct_link">No direct stream link available</string>
     <string name="streams_no_metadata">No metadata available</string>
     <string name="streams_recommended">Recommended</string>
-    <string name="streams_best_link_racing">Racing %1$d links · %2$d s</string>
-    <string name="streams_best_link_picking">Picking the fastest link…</string>
-    <string name="streams_best_link_shared">Speeds while the links share the line; each runs faster alone</string>
-    <string name="streams_best_link_rate">%1$s / %2$s</string>
-    <string name="streams_best_link_peers">%1$d sending</string>
     <string name="streams_best_link_choose">Choose myself</string>
     <string name="streams_best_link_no_peers">No source sent anything</string>
-    <string name="streams_best_link_offline">No connection: no tracker or peer answered</string>
     <string name="streams_best_link_too_slow">Sources too slow to play</string>
     <string name="streams_best_link_slow">Slow sources</string>
     <string name="streams_best_link_buffering">Buffering so it plays without stalls</string>
@@ -1863,6 +1857,7 @@
     <string name="streams_best_link_left">%1$s left</string>
     <string name="streams_best_link_play_now">Play now</string>
     <string name="streams_best_link_preparing">Finding the next episode's link…</string>
+    <string name="player_link_try">Link %1$d of %2$d · %3$s</string>
     <string name="streams_refresh">Refresh streams</string>
     <string name="streams_resume_from_percent">Resume from %1$d%</string>
     <string name="streams_resume_from_time">Resume from %1$s</string>

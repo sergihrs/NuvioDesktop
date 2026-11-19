@@ -52,6 +52,8 @@ data class PlayerLaunch(
     val contentLanguage: String? = null,
     val sourceFilename: String? = null,
     val stream: com.nuvio.app.features.streams.StreamItem? = null,
+    // The links to try in place, best first, when the first one does not keep up: the source above is the first.
+    val linkTries: List<com.nuvio.app.features.streams.LinkProbeTarget> = emptyList(),
 )
 
 object PlayerLaunchStore {

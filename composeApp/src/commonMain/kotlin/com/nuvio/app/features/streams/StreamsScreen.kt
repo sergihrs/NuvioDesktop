@@ -43,13 +43,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,7 +103,6 @@ import com.nuvio.app.features.debrid.DirectDebridPlayableResult
 import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
 import com.nuvio.app.features.debrid.toastMessage
 import com.nuvio.app.features.details.MetaScreenBackgroundMode
-import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
@@ -114,10 +111,8 @@ import com.nuvio.app.features.watched.watchedItemKeys
 import com.nuvio.app.isDesktop
 import com.nuvio.app.navigation.LocalUseNativeNavigation
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -260,44 +255,6 @@ fun StreamsScreen(
         )
     }
 
-    val runtimeMinutes = LocalStreamRuntimeMinutes.current
-    val p2pSettings by remember {
-        P2pSettingsRepository.ensureLoaded()
-        P2pSettingsRepository.uiState
-    }.collectAsStateWithLifecycle()
-    val probeTorrents = LinkProbe.isAvailable && AppFeaturePolicy.p2pEnabled && p2pSettings.p2pEnabled
-    val expectedRelease = LocalExpectedRelease.current
-    val filteredGroups = uiState.filteredGroups
-    val bestLinkRungs by produceState(emptyList<List<LinkProbeTarget>>(), filteredGroups, runtimeMinutes, probeTorrents) {
-        value = if (probeTorrents) {
-            withContext(Dispatchers.Default) {
-                bestLinkRungs(filteredGroups.flatMap { it.streams }, runtimeMinutes, expectedRelease, linkMemory)
-            }
-        } else {
-            emptyList()
-        }
-    }
-    val playFound by rememberUpdatedState<(StreamItem) -> Unit> { stream ->
-        onStreamSelected(stream, effectiveResumePositionMs, effectiveResumeProgressFraction)
-    }
-    val finderScope = rememberCoroutineScope()
-    val bestLinkFinder = remember(videoId) {
-        BestLinkFinder(finderScope) { stream -> playFound(stream) }.apply {
-            episode = if (seasonNumber != null && episodeNumber != null) EpisodeKey(seasonNumber, episodeNumber) else null
-            showId = parentMetaId.takeIf { episode != null }
-        }
-    }
-    SideEffect { bestLinkFinder.rungs = bestLinkRungs }
-    // The finder starts by itself, once the addons have answered or after a few seconds, unless the user came to
-    // pick a stream by hand.
-    LaunchedEffect(bestLinkFinder, bestLinkRungs.isNotEmpty()) {
-        if (manualSelection || bestLinkRungs.isEmpty()) return@LaunchedEffect
-        withTimeoutOrNull(AUTO_FIND_WAIT_MS) {
-            StreamsRepository.uiState.first { state -> !state.isAnyLoading }
-        }
-        bestLinkFinder.find()
-    }
-
     if (showLoadingScreen) return
 
     BoxWithConstraints(
@@ -362,10 +319,6 @@ fun StreamsScreen(
                 },
                 onRefresh = reloadStreams,
             )
-        }
-
-        if (probeTorrents) {
-            BestLinkFinderCover(bestLinkFinder, artwork = background ?: heroArtwork, logo = logo, title = title)
         }
 
         Row(
@@ -469,9 +422,6 @@ fun StreamsScreen(
         )
     }
 }
-
-// How long the finder waits for slower addons before it starts with the torrents it has.
-private const val AUTO_FIND_WAIT_MS = 3_000L
 
 @Composable
 private fun MobileStreamsLayout(

@@ -118,7 +118,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
             state.peers,
         )
     }
-    val p2pInitialLoadingMessage = when {
+    val p2pStatsMessage = when {
         !isP2pPlaybackActive || initialLoadCompleted -> null
         p2pConnecting != null -> {
             if (p2pSettingsUiState.hideTorrentStats) {
@@ -148,9 +148,18 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
             nuvio.composeapp.generated.resources.Res.string.player_torrent_starting_engine,
         )
     }
+    // The link being tried leads the line; a link buffering replaces it.
+    val linkTryStatus = linkTryStatus()
+    val linkBufferProgress = linkTries?.bufferProgress
+    val p2pInitialLoadingMessage = when {
+        linkBufferProgress != null -> linkTryStatus
+        linkTryStatus != null -> listOfNotNull(linkTryStatus, p2pStatsMessage).joinToString(" · ")
+        else -> p2pStatsMessage
+    }
     val bufferedAheadMs = (playbackSnapshot.bufferedPositionMs - playbackSnapshot.positionMs)
         .coerceAtLeast(0L)
     val p2pInitialLoadingProgress = when {
+        linkBufferProgress != null -> linkBufferProgress.share.toFloat()
         !isP2pPlaybackActive || initialLoadCompleted || p2pStats == null -> null
         else -> p2pInitialLoadingProgress(
             bufferedAheadMs = bufferedAheadMs,

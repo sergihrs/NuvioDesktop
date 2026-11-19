@@ -14,38 +14,39 @@ class BestLinkFinderTest {
     private val target = target("a", DebridStreamResolution.P2160)
 
     @Test
-    fun aLinkReadingTwiceTheBitrateIsSmooth() {
-        val reading = read(target, samples(2.0, 2.0, 2.0, 2.0, 2.0, 2.0))
+    fun aLinkPassesOnceItHoldsFiveSecondsReadAtAQuarterAboveItsBitrate() {
+        val reading = read(target, samples(1.3, 1.3, 1.3, 1.3))
 
         assertEquals(2_000L, reading.firstByteMs)
-        assertEquals(16_000_000.0, reading.bitsPerSecond, 1.0)
+        assertEquals(10_400_000.0, reading.bitsPerSecond, 1.0)
         assertTrue(reading.passes)
-        assertEquals(LinkVerdict.SMOOTH, reading.verdict)
+        assertEquals(LinkVerdict.PASSES, reading.verdict)
     }
 
     @Test
-    fun aLinkJustKeepingUpPassesButOnlyTightly() {
-        val reading = read(target, samples(1.1, 1.1, 1.1, 1.1, 1.1, 1.1))
-
-        assertTrue(reading.passes)
-        assertEquals(LinkVerdict.TIGHT, reading.verdict)
-    }
-
-    @Test
-    fun aFastLinkThatHasNotYetBufferedFiveSecondsDoesNotPass() {
-        val reading = read(target, samples(2.0, 2.0))
+    fun aLinkJustKeepingUpDoesNotPass() {
+        val reading = read(target, samples(*DoubleArray(14) { 1.2 }))
 
         assertFalse(reading.passes)
         assertEquals(LinkVerdict.TOO_SLOW, reading.verdict)
     }
 
     @Test
-    fun theVideoHeldOrReadAheadLowersThePassBar() {
-        // 0.98 of the bitrate: 9 s held of 2400 s want 0.996 of it; 120 s read ahead before playing want 0.95.
-        val nearly = samples(*DoubleArray(9) { 0.98 })
+    fun aFastLinkThatHasNotYetReadFiveSecondsOfVideoDoesNotPass() {
+        val reading = read(target, samples(2.0, 2.0))
 
-        assertFalse(read(target, nearly).passes)
-        assertTrue(readLinkProbe(target, nearly, null, emptyMap(), finished = true, aheadSeconds = 120).passes)
+        assertFalse(reading.passes)
+        assertTrue(read(target, samples(2.0, 2.0, 2.0)).passes)
+    }
+
+    @Test
+    fun theRateCountsFromTheReadingBeforeTheFirstByte() {
+        // Silent for 3 s while the engine joins: the rate counts the 4 s since, not the 6 s since the start.
+        val joining = listOf(0L, 0L, 0L, 1_000_000L, 2_000_000L, 4_000_000L, 6_000_000L)
+            .mapIndexed { second, bytes -> LinkProbeSample((second + 1) * 1_000L, bytes, 1) }
+
+        assertEquals(12_000_000.0, rateSinceFirstByte(joining), 1.0)
+        assertEquals(0.0, rateSinceFirstByte(joining.take(3)))
     }
 
     @Test
@@ -67,125 +68,64 @@ class BestLinkFinderTest {
     }
 
     @Test
-    fun aRaceShowsPassingLinksFirstThenByTheRateShown() {
-        val passingSlower = read(target("p"), samples(1.2, 1.2, 1.2, 1.2, 1.2, 1.2))
-        val fastButShort = read(target("f"), samples(4.0))
-        val slowest = read(target("s"), samples(0.2, 0.2, 0.2))
-
-        assertEquals(listOf(passingSlower, fastButShort, slowest), raceOrder(listOf(slowest, fastButShort, passingSlower)))
-    }
-
-    @Test
-    fun aSwarmThatSentNothingHasNoPeersOnceTheProbeEnds() {
-        val silent = List(5) { LinkProbeSample((it + 1) * 1_000L, 0, 0, 0, networkReplies = 3) }
+    fun aSwarmThatSentNothingHasNoPeersOnceItsTryEnds() {
+        val silent = List(5) { LinkProbeSample((it + 1) * 1_000L, 0, networkReplies = 3) }
 
         assertEquals(LinkVerdict.WAITING, readLinkProbe(target, silent, null, emptyMap(), finished = false).verdict)
         val reading = readLinkProbe(target, silent, null, emptyMap(), finished = true)
         assertEquals(LinkVerdict.NO_PEERS, reading.verdict)
-        assertNull(bestLink(listOf(reading)))
+        assertNull(quickestToBuffer(listOf(reading)))
     }
 
     @Test
-    fun withoutAnyTrackerOrDhtAnswerTheProbeIsOffline() {
-        val cutOff = List(8) { LinkProbeSample((it + 1) * 1_000L, 0, 0, 0, networkReplies = 0) }
+    fun withoutAnyTrackerOrDhtAnswerTheTryIsOffline() {
+        val cutOff = List(8) { LinkProbeSample((it + 1) * 1_000L, 0, networkReplies = 0) }
 
         assertEquals(LinkVerdict.OFFLINE, readLinkProbe(target, cutOff, null, emptyMap(), finished = true).verdict)
     }
 
     @Test
-    fun theBestLinkIsTheFastestAndTheEarlierOneOnATie() {
-        val first = read(target, samples(3.0, 3.0, 3.0))
-        val second = read(target("b"), samples(3.0, 3.0, 3.0))
-        val slow = read(target("c"), samples(0.5, 0.5, 0.5))
+    fun theFallbackIsTheTrustedLinkReadySoonestAtItsOwnRateAndTheEarlierOneOnATie() {
+        val first = read(target, samples(1.0, 1.0, 1.0))
+        val second = read(target("b"), samples(1.0, 1.0, 1.0))
+        // Twice as fast, but a quarter of what its 64 Mbit/s needs: over ten minutes to buffer.
+        val fasterUhd = read(target("c").needing(64_000_000.0), samples(2.0, 2.0, 2.0))
+        val fasterDoubtful = read(target("d", doubtful = true), samples(5.0, 5.0, 5.0))
 
-        assertEquals(first, bestLink(listOf(slow, first, second)))
+        assertEquals(first, quickestToBuffer(listOf(fasterUhd, first, second, fasterDoubtful)))
+        assertEquals(fasterDoubtful, quickestToBuffer(listOf(fasterDoubtful)))
+        assertFalse(tooSlowToBuffer(first))
+        assertTrue(tooSlowToBuffer(fasterUhd))
     }
 
     @Test
-    fun aPassingLowerResolutionBeatsAFasterHigherOneThatDoesNotPass() {
-        val fastButShort4k = read(target, samples(4.0))
-        val passing1080 = read(target("b", DebridStreamResolution.P1080), samples(1.2, 1.2, 1.2, 1.2, 1.2, 1.2))
-
-        assertEquals(passing1080, pickPassing(listOf(fastButShort4k, passing1080), episode = null))
-    }
-
-    @Test
-    fun aPassingHigherResolutionBeatsAFasterLowerOne() {
-        val passing4k = read(target, samples(1.2, 1.2, 1.2, 1.2, 1.2, 1.2))
-        val fast1080 = read(target("b", DebridStreamResolution.P1080), samples(3.0, 3.0, 3.0, 3.0, 3.0, 3.0))
-
-        assertEquals(passing4k, pickPassing(listOf(fast1080, passing4k), episode = null))
-    }
-
-    @Test
-    fun ofTwoSmoothLinksThePackHoldingLaterEpisodesWins() {
-        val episode = EpisodeKey(1, 3)
-        val single = read(target, samples(3.0, 3.0, 3.0, 3.0, 3.0, 3.0))
-        val pack = read(target("b"), samples(2.0, 2.0, 2.0, 2.0, 2.0, 2.0), episodeFiles = seasonFiles(1..8))
-        val tightPack = read(target("c"), samples(1.1, 1.1, 1.1, 1.1, 1.1, 1.1), episodeFiles = seasonFiles(1..8))
-
-        assertEquals(pack, pickPassing(listOf(single, pack), episode))
-        assertEquals(single, pickPassing(listOf(single, tightPack), episode))
-        // A pack ending at this episode holds nothing to come.
-        val ended = pack.copy(episodeFiles = seasonFiles(1..3))
-        assertEquals(single, pickPassing(listOf(single, ended), episode))
-    }
-
-    @Test
-    fun aDoubtfulLinkWinsOnlyARaceOfDoubtfulLinks() {
-        val doubtful = target("d").let { LinkProbeTarget(it.stream, it.infoHash, it.resolution, it.sizeBytes, it.neededBitsPerSecond, doubtful = true) }
-        val fastDoubtful = read(doubtful, samples(3.0, 3.0, 3.0, 3.0, 3.0, 3.0))
-        val trusted = read(target("b"), samples(1.2, 1.2, 1.2, 1.2, 1.2, 1.2))
-
-        assertEquals(trusted, pickPassing(listOf(fastDoubtful, trusted), episode = null))
-        assertNull(pickPassing(listOf(fastDoubtful, read(target("c"), samples(0.2, 0.2))), episode = null))
-        assertEquals(fastDoubtful, pickPassing(listOf(fastDoubtful), episode = null))
-    }
-
-    @Test
-    fun aRaceTakesTheTopTwoOrFillsUpFromTheNextResolution() {
-        val uhd = List(4) { target("u$it", DebridStreamResolution.P2160) }
-        val hd = List(4) { target("h$it", DebridStreamResolution.P1080) }
-
-        assertEquals(uhd.take(2), nextRace(listOf(uhd, hd), emptySet()))
-        assertEquals(uhd.take(1) + hd.take(1), nextRace(listOf(uhd.take(1), hd), emptySet()))
-        assertEquals(hd.subList(1, 3), nextRace(listOf(uhd.take(1), hd), (uhd.take(1) + hd.take(1)).map { it.infoHash }.toSet()))
-    }
-
-    @Test
-    fun aPassingLinkPlaysAndIsRememberedAsProven() = runTest {
+    fun linksAreTriedOneAtATimeAndTheFirstToPassIsKeptAndRememberedAsProven() = runTest {
         val memory = memory()
-        val probe = FakeProbe { passing(it) }
-        val outcome = findBestLink(listOf(listOf(target)), memory, null, {}, probe = probe::probe)
+        val queue = listOf(target("a"), target("b"), target("c"))
+        val probe = FakeProbe { if (it.infoHash == queue[1].infoHash) passing(it) else slow(it, 0.5) }
 
-        assertEquals(FinderOutcome.Found(passing(target), buffered = false), outcome)
-        assertTrue(memory.isProven(target.infoHash))
-        assertEquals(1, probe.probed.size)
-    }
+        val outcome = findBestLink(queue, memory, probe = probe::probe)
 
-    @Test
-    fun withNoPassingLinkTheNextResolutionRacesAndALinkThatPassesThereWins() = runTest {
-        val uhd = List(2) { target("u$it", DebridStreamResolution.P2160) }
-        val hd = List(3) { target("h$it", DebridStreamResolution.P1080) }
-        val probe = FakeProbe { if (it.resolution == DebridStreamResolution.P1080) passing(it) else slow(it, 0.5) }
-        val outcome = findBestLink(listOf(uhd, hd), memory(), null, {}, probe = probe::probe)
-
-        assertEquals(listOf(uhd, hd.take(2)), probe.probed)
         assertIs<FinderOutcome.Found>(outcome)
-        assertEquals(hd[0], outcome.reading.target)
-        assertFalse(outcome.buffered)
+        assertEquals(queue[1], outcome.reading.target)
+        assertEquals(queue.take(2), probe.probed)
+        assertEquals(listOf(TryWindowMs, TryWindowMs), probe.windows)
+        assertTrue(memory.isProven(queue[1].infoHash))
+        assertFalse(memory.isProven(queue[0].infoHash))
     }
 
     @Test
-    fun withNoLinkPassingTheFastestBuffersAloneUntilItHoldsWhatItNeedsForNoStall() = runTest {
+    fun withNoLinkPassingTheFastestTriedBuffersAloneUntilItHoldsWhatItNeedsForNoStall() = runTest {
         val progress = mutableListOf<BufferProgress>()
-        val probe = FakeProbe(soloBitsPerSecond = 0.9 * 8_000_000) { slow(it, 0.6) }
+        val slower = target("b")
+        val probe = FakeProbe(soloBitsPerSecond = 0.9 * 8_000_000) { if (it === short) slow(it, 0.6) else slow(it, 0.3) }
 
-        val outcome = findBestLink(listOf(listOf(short)), memory(), null, {}, onBuffering = { progress += it }, probe = probe::probe)
+        val outcome = findBestLink(listOf(slower, short), memory(), onBuffering = { progress += it }, probe = probe::probe)
 
         assertIs<FinderOutcome.Found>(outcome)
-        assertTrue(outcome.buffered)
-        assertEquals(listOf(listOf(short), listOf(short)), probe.probed)
+        assertEquals(short, outcome.reading.target)
+        assertEquals(listOf(slower, short, short), probe.probed)
+        assertEquals(0L, probe.windows.last())
         // 0.9 of the bitrate, counted as 0.72: 28 % of the 600 s runtime held first.
         assertEquals(168_000_000.0, progress.last().neededBytes.toDouble(), 1.0)
         assertTrue(progress.last().heldBytes >= progress.last().neededBytes)
@@ -197,7 +137,7 @@ class BestLinkFinderTest {
         var calls = 0
         val probe = FakeProbe(soloBitsPerSecond = 0.9 * 8_000_000) { slow(it, 0.6) }
 
-        val outcome = findBestLink(listOf(listOf(short)), memory(), null, {}, onBuffering = { calls++ }, playNow = { calls >= 3 }, probe = probe::probe)
+        val outcome = findBestLink(listOf(short), memory(), onBuffering = { calls++ }, playNow = { calls >= 3 }, probe = probe::probe)
 
         assertIs<FinderOutcome.Found>(outcome)
         assertEquals(3, probe.readOnCalls)
@@ -207,7 +147,7 @@ class BestLinkFinderTest {
     fun bufferingThatWouldTakeOverTenMinutesStopsAfterItsFirstWindowOfSending() = runTest {
         val probe = FakeProbe(soloBitsPerSecond = 0.05 * 8_000_000) { slow(it, 0.6) }
 
-        assertEquals(FinderOutcome.TooSlow, findBestLink(listOf(listOf(short)), memory(), null, {}, probe = probe::probe))
+        assertEquals(FinderOutcome.TooSlow, findBestLink(listOf(short), memory(), probe = probe::probe))
         // Its first byte came on the second ask; ten seconds of sending later it is judged.
         assertEquals(12, probe.readOnCalls)
     }
@@ -217,35 +157,30 @@ class BestLinkFinderTest {
         // Silent for 20 s while its engine joins, then 0.9 of the bitrate: it buffers to the end.
         val probe = FakeProbe(soloBitsPerSecond = 0.9 * 8_000_000, silentSeconds = 20) { slow(it, 0.6) }
 
-        val outcome = findBestLink(listOf(listOf(short)), memory(), null, {}, probe = probe::probe)
-
-        assertIs<FinderOutcome.Found>(outcome)
-        assertTrue(outcome.buffered)
+        assertIs<FinderOutcome.Found>(findBestLink(listOf(short), memory(), probe = probe::probe))
     }
 
     @Test
     fun aBufferingLinkSilentForHalfAMinuteIsTooSlow() = runTest {
         val probe = FakeProbe(soloBitsPerSecond = 0.9 * 8_000_000, silentSeconds = 60) { slow(it, 0.6) }
 
-        assertEquals(FinderOutcome.TooSlow, findBestLink(listOf(listOf(short)), memory(), null, {}, probe = probe::probe))
+        assertEquals(FinderOutcome.TooSlow, findBestLink(listOf(short), memory(), probe = probe::probe))
         assertEquals(SilentBufferSeconds, probe.readOnCalls)
     }
 
     @Test
-    fun aRaceRateTooLowEvenForItsShareOfTheLineDoesNotStartBuffering() = runTest {
-        // 1 % of the bitrate in a race of two: alone at most about 4 %, over 10 minutes to buffer.
-        val race = listOf(short, target("b"))
+    fun aTriedRateTooLowToBufferInTenMinutesDoesNotStartBuffering() = runTest {
         val probe = FakeProbe(soloBitsPerSecond = 8_000_000.0) { slow(it, 0.01) }
 
-        assertEquals(FinderOutcome.TooSlow, findBestLink(listOf(race), memory(), null, {}, probe = probe::probe))
-        assertEquals(listOf(race), probe.probed)
+        assertEquals(FinderOutcome.TooSlow, findBestLink(listOf(short), memory(), probe = probe::probe))
+        assertEquals(listOf(short), probe.probed)
     }
 
     @Test
-    fun aNextEpisodeWinnerReadsAheadAndIsParked() = runTest {
+    fun aNextEpisodeLinkThatPassesReadsAheadAndIsParked() = runTest {
         val probe = FakeProbe(soloBitsPerSecond = 16_000_000.0) { passing(it) }
 
-        findBestLink(listOf(listOf(target)), memory(), null, {}, prebufferSeconds = 120, probe = probe::probe)
+        findBestLink(listOf(target), memory(), prebufferSeconds = 120, probe = probe::probe)
 
         val kept = probe.kept.single()
         assertTrue(kept.park)
@@ -256,128 +191,199 @@ class BestLinkFinderTest {
     fun whenNoLinkSendsAnythingNothingPlaysAndTheyAreRememberedDead() = runTest {
         val memory = memory()
         val silent = { it: LinkProbeTarget ->
-            readLinkProbe(it, List(10) { s -> LinkProbeSample((s + 1) * 1_000L, 0, 0, 0, 2) }, null, emptyMap(), true)
+            readLinkProbe(it, List(10) { s -> LinkProbeSample((s + 1) * 1_000L, 0, 2) }, null, emptyMap(), true)
         }
 
-        assertEquals(FinderOutcome.NothingSent, findBestLink(listOf(listOf(target)), memory, null, {}, probe = FakeProbe(reading = silent)::probe))
+        assertEquals(FinderOutcome.NothingSent, findBestLink(listOf(target), memory, probe = FakeProbe(reading = silent)::probe))
         assertTrue(memory.isDead(target.infoHash))
     }
 
     @Test
-    fun withoutNetworkTheFinderStopsAfterOneRace() = runTest {
-        var probed: List<List<LinkProbeTarget>> = emptyList()
+    fun withoutNetworkTheFinderStopsAfterOneTry() = runTest {
         val offline = { it: LinkProbeTarget ->
-            readLinkProbe(it, List(8) { s -> LinkProbeSample((s + 1) * 1_000L, 0, 0, 0, 0) }, null, emptyMap(), true)
+            readLinkProbe(it, List(8) { s -> LinkProbeSample((s + 1) * 1_000L, 0, 0) }, null, emptyMap(), true)
         }
-        val outcome = findBestLink(
-            listOf(listOf(target), listOf(target("b", DebridStreamResolution.P1080), target("c", DebridStreamResolution.P1080))),
-            memory(),
-            null,
-            {},
-            probe = FakeProbe(reading = offline).also { probed = it.probed }::probe,
+        val probe = FakeProbe(reading = offline)
+
+        assertEquals(FinderOutcome.Offline, findBestLink(listOf(target, target("b")), memory(), probe = probe::probe))
+        assertEquals(listOf(target), probe.probed)
+    }
+
+    @Test
+    fun theQueueTriesTwo4kBySeedersThenThe1080pPickAndTheMostSeededThenOne720p() {
+        val uhd = listOf(
+            torrent("Movie.2024.2160p.WEB-DL.x265-AAA", seeders = 120, gigabytes = 9.0),
+            torrent("Movie.2024.2160p.BluRay.x265-BBB", seeders = 300, gigabytes = 12.0),
+            torrent("Movie.2024.2160p.WEB-DL.x265-CCC", seeders = 200, gigabytes = 10.0),
         )
-
-        assertEquals(FinderOutcome.Offline, outcome)
-        assertEquals(1, probed.size)
-    }
-
-    @Test
-    fun aLinkRememberedAsProvenPlaysWithoutARaceUnlessTheMemoryIsToBeChecked() = runTest {
-        val memory = memory()
-        memory.prove(target.infoHash)
-        val probe = FakeProbe { passing(it) }
-
-        assertEquals(FinderOutcome.Remembered(target), findBestLink(listOf(listOf(target)), memory, null, {}, probe = probe::probe))
-        assertTrue(probe.probed.isEmpty())
-        findBestLink(listOf(listOf(target)), memory, null, {}, trustMemory = false, probe = probe::probe)
-        assertEquals(1, probe.probed.size)
-    }
-
-    @Test
-    fun rungsGoFromTheHighestResolutionKeepTheRankingsOrderAndLeaveDeadLinksOut() {
-        val streams = listOf(
-            torrent("Movie.2024.1080p.WEB-DL.x265-AAA", seeders = 300, gigabytes = 1.0),
-            torrent("Movie.2024.2160p.WEB-DL.x265-BBB", seeders = 200, gigabytes = 6.0),
-            torrent("Movie.2024.1080p.WEB-DL.x265-CCC", seeders = 250, gigabytes = 1.6),
-            torrent("Movie.2024.2160p.WEB-DL.x265-DDD", seeders = 220, gigabytes = 4.5),
+        val hd = listOf(
+            torrent("Movie.2024.1080p.WEB-DL.x265-DDD", seeders = 400, gigabytes = 2.0),
+            torrent("Movie.2024.1080p.BluRay.x264-EEE", seeders = 700, gigabytes = 9.0),
+            torrent("Movie.2024.1080p.WEB-DL.x265-FFF", seeders = 380, gigabytes = 1.8),
         )
-        val memory = memory()
+        val sd = listOf(
+            torrent("Movie.2024.720p.WEB-DL.x264-GGG", seeders = 300, gigabytes = 1.2),
+            torrent("Movie.2024.720p.WEB-DL.x264-HHH", seeders = 100, gigabytes = 1.0),
+        )
+        val unknown = torrent("Movie.2024.WEB-DL.x264-III", seeders = 500, gigabytes = 1.0)
 
-        val rungs = bestLinkRungs(streams, runtimeMinutes = 50, expected = null, memory = memory)
+        val queue = bestLinkQueue(uhd + hd + sd + unknown, runtimeMinutes = 100, expected = null, memory = memory())
 
-        assertEquals(listOf(DebridStreamResolution.P2160, DebridStreamResolution.P1080), rungs.map { it.first().resolution })
-        assertEquals(listOf(streams[3], streams[1]), rungs[0].map { it.stream })
-        assertEquals(listOf(streams[0], streams[2]), rungs[1].map { it.stream })
-        assertEquals(4.5 * (1L shl 30) * 8 / 3000, rungs[0][0].neededBitsPerSecond, 1.0)
-
-        memory.remember(listOf(readLinkProbe(rungs[0][0], List(10) { LinkProbeSample((it + 1) * 1_000L, 0, 0, 0, 2) }, null, emptyMap(), true)))
-        assertEquals(listOf(streams[1]), bestLinkRungs(streams, 50, null, memory)[0].map { it.stream })
+        // 1080p: the ranking's pick (the smallest well-seeded one) and the most seeded.
+        assertEquals(listOf(uhd[1], uhd[2], hd[2], hd[1], sd[0]), queue.map { it.stream })
+        assertEquals(12.0 * (1L shl 30) * 8 / 6000, queue[0].neededBitsPerSecond, 1.0)
+        assertEquals(DebridStreamResolution.P2160, queue[0].resolution)
     }
 
     @Test
-    fun withNothingAbove720pThe720pAndUnknownQualityLinksRaceAsTheLastRungs() = runTest {
+    fun theRankingsPickOf1080pComesOnceWhenItIsAlsoTheMostSeeded() {
+        val hd = torrent("Movie.2024.1080p.WEB-DL.x265-AAA", seeders = 400, gigabytes = 2.0)
+        val other = torrent("Movie.2024.1080p.WEB-DL.x265-BBB", seeders = 300, gigabytes = 2.5)
+
+        assertEquals(listOf(hd), bestLinkQueue(listOf(hd, other), 100, null, memory()).map { it.stream })
+    }
+
+    @Test
+    fun a4kWhoseListEntryShowsNoReal4kIsNeverTried() {
+        val real = torrent("Movie.2024.2160p.WEB-DL.x265-AAA", seeders = 100, gigabytes = 9.0)
+        val ai = torrent("Movie.2024.2160p.AI.Upscale.x265-BBB", seeders = 900, gigabytes = 9.0)
+        val aiTag = torrent("Movie.2024.2160p.WEB-DL.AI.x265-CCC", seeders = 900, gigabytes = 9.0)
+        val cut = torrent("Movie.2024.2160p.UHD.BDRip.1080p.x265-DDD", seeders = 900, gigabytes = 9.0)
+        // 6 GiB over 100 minutes: 8.6 Mbit/s, 7.7 of video.
+        val starved = torrent("Movie.2024.2160p.WEB-DL.x265-EEE", seeders = 900, gigabytes = 6.0)
+
+        val queue = bestLinkQueue(listOf(ai, aiTag, cut, starved, real), 100, null, memory())
+
+        assertEquals(listOf(real), queue.filter { it.resolution == DebridStreamResolution.P2160 }.map { it.stream })
+        assertTrue(queue.none { it.stream === ai || it.stream === aiTag || it.stream === starved })
+    }
+
+    @Test
+    fun theRealUhdFloorIsTenMbitOfHevcVideoWithAv1AndH264CountedByTheirGain() {
+        fun kept(release: String, gigabytes: Double) =
+            bestLinkQueue(listOf(torrent(release, seeders = 900, gigabytes = gigabytes)), 100, null, memory()).isNotEmpty()
+
+        // Over 100 minutes, 1 GiB is 1.43 Mbit/s and 0.9 of it video. HEVC needs 7.8 GiB, AV1 6.2, H.264 12.4.
+        assertFalse(kept("Movie.2024.2160p.WEB-DL.x265-AAA", 7.6))
+        assertTrue(kept("Movie.2024.2160p.WEB-DL.x265-AAA", 7.9))
+        assertFalse(kept("Movie.2024.2160p.WEB-DL.AV1-BBB", 6.1))
+        assertTrue(kept("Movie.2024.2160p.WEB-DL.AV1-BBB", 6.3))
+        assertFalse(kept("Movie.2024.2160p.WEB-DL.x264-CCC", 12.2))
+        assertTrue(kept("Movie.2024.2160p.WEB-DL.x264-CCC", 12.6))
+        // No codec named: counted as HEVC.
+        assertTrue(kept("Movie.2024.2160p.WEB-DL-DDD", 7.9))
+    }
+
+    @Test
+    fun a4kWithFewerListedSeedersThanItsMbitPerSecondIsNotTried() {
+        // 20 GiB over 100 minutes: 28.6 Mbit/s.
+        assertTrue(bestLinkQueue(listOf(torrent("Movie.2024.2160p.BluRay.x265-AAA", 29, 20.0)), 100, null, memory()).isNotEmpty())
+        assertTrue(bestLinkQueue(listOf(torrent("Movie.2024.2160p.BluRay.x265-AAA", 28, 20.0)), 100, null, memory()).isEmpty())
+        // 1080p needs no such share.
+        assertTrue(bestLinkQueue(listOf(torrent("Movie.2024.1080p.BluRay.x265-BBB", 6, 20.0)), 100, null, memory()).isNotEmpty())
+    }
+
+    @Test
+    fun unknownResolutionIsTriedOnlyWhenNothingElseIs() {
         val hd = torrent("Show.S01E01.720p.HDTV.x264-AAA", seeders = 40, gigabytes = 0.7)
         val unknown = torrent("Show.S01E01.HDTV.x264-BBB", seeders = 30, gigabytes = 0.4)
 
-        val rungs = bestLinkRungs(listOf(unknown, hd), runtimeMinutes = 42, expected = null, memory = memory())
-
-        assertEquals(listOf(DebridStreamResolution.P720, DebridStreamResolution.UNKNOWN), rungs.map { it.single().resolution })
-        val probe = FakeProbe { if (it.resolution == DebridStreamResolution.P720) passing(it) else slow(it, 0.5) }
-        val outcome = findBestLink(rungs, memory(), null, {}, probe = probe::probe)
-        assertIs<FinderOutcome.Found>(outcome)
-        assertEquals(hd, outcome.reading.target.stream)
-        assertEquals(listOf(listOf(rungs[0][0], rungs[1][0])), probe.probed)
+        assertEquals(listOf(hd), bestLinkQueue(listOf(unknown, hd), 42, null, memory()).map { it.stream })
+        val alone = bestLinkQueue(listOf(unknown), 42, null, memory())
+        assertEquals(listOf(DebridStreamResolution.UNKNOWN), alone.map { it.resolution })
     }
 
     @Test
-    fun aTorrentKnownToHaveBigPiecesRanksAfterTheOtherWellSeededOnes() {
-        val small = torrent("Movie.2024.1080p.WEB-DL.x265-AAA", seeders = 300, gigabytes = 1.0)
-        val bigger = torrent("Movie.2024.1080p.WEB-DL.x265-BBB", seeders = 250, gigabytes = 1.6)
-        val pieces = mapOf(small.p2pInfoHash to (16L shl 20), bigger.p2pInfoHash to (2L shl 20))
+    fun linksFoundDeadALittleAgoAreLeftOut() {
+        val memory = memory()
+        val first = torrent("Movie.2024.1080p.WEB-DL.x265-AAA", seeders = 300, gigabytes = 1.0)
+        val second = torrent("Movie.2024.720p.WEB-DL.x264-BBB", seeders = 250, gigabytes = 0.8)
+        val queue = bestLinkQueue(listOf(first, second), 50, null, memory)
 
-        val ranked = rankStreams(listOf(small, bigger), runtimeMinutes = 50, pieceBytes = { pieces[it] })
+        memory.remember(readLinkProbe(queue[0], List(10) { LinkProbeSample((it + 1) * 1_000L, 0, 2) }, null, emptyMap(), true))
 
-        assertEquals(listOf(bigger, small), ranked.getValue(DebridStreamResolution.P1080).map { it.stream })
+        assertEquals(listOf(second), bestLinkQueue(listOf(first, second), 50, null, memory).map { it.stream })
     }
 
     @Test
-    fun aStreamNamedForAnotherTitleRanksLastAndLosesTheRecommendation() {
-        val wrong = torrent("One.Piece.2023.S02E01.1080p.WEB-DL.x265-AAA", seeders = 900, gigabytes = 0.9)
-        val right = torrent("Arcane.S02E01.1080p.WEB-DL.x265-BBB", seeders = 400, gigabytes = 1.2)
+    fun aLinkNamedForAnotherTitleComesAfterTheOthersOfItsResolution() {
+        val wrong = torrent("One.Piece.2023.S02E01.2160p.WEB-DL.x265-AAA", seeders = 900, gigabytes = 4.0)
+        val right = torrent("Arcane.S02E01.2160p.WEB-DL.x265-BBB", seeders = 100, gigabytes = 4.0)
 
-        val recommendation = recommendStreams(listOf(wrong, right), 40, ExpectedRelease("Arcane", season = 2, episode = 1))
+        val queue = bestLinkQueue(listOf(wrong, right), 40, ExpectedRelease("Arcane", season = 2, episode = 1), memory())
 
-        assertEquals(setOf(right), recommendation.recommended)
-        assertEquals(listOf(right, wrong), rankStreams(listOf(wrong, right), 40, ExpectedRelease("Arcane", season = 2, episode = 1))
-            .getValue(DebridStreamResolution.P1080).map { it.stream })
+        assertEquals(listOf(right, wrong), queue.map { it.stream })
+        assertTrue(queue[1].doubtful)
     }
 
-    // Plays each race back with [reading]; a kept link reads on at [soloBitsPerSecond], asked before every second.
+    @Test
+    fun aRememberedLinkLeadsWhenListedAndOtherwiseTheQueueIsAsUsual() {
+        val uhd = torrent("Show.S01E02.2160p.WEB-DL.x265-AAA", seeders = 300, gigabytes = 4.0)
+        val pack = torrent("Show.S01.1080p.WEB-DL.x265-BBB", seeders = 50, gigabytes = 1.0)
+
+        val queue = bestLinkQueue(listOf(uhd, pack), 40, null, memory(), first = pack.p2pInfoHash)
+
+        assertEquals(listOf(pack, uhd), queue.map { it.stream })
+        assertEquals(listOf(uhd, pack), bestLinkQueue(listOf(uhd, pack), 40, null, memory(), first = "f".repeat(40)).map { it.stream })
+    }
+
+    @Test
+    fun aRememberedPackOfStarved4kIsNotTriedAtAll() {
+        // Arcane S1E7 (40 min): the Z@X season pack lists 1.17 GB for the episode, 3.8 Mbit/s of video, and was the
+        // show's remembered pack; the Blu-ray's 25 Mbit/s plays and a 1080p WEB-DL backs it up.
+        val zx = torrent(
+            "Arcane S01 2160p NF WEB-DL Z@X\nArcane.League.of.Legends.2021.S01E07.The.Boy.Savior.2160P.UHD.HEVC.10Bit.NF.WEB-DL.DDP5.1-Z@X",
+            seeders = 60,
+            gigabytes = 1.17,
+        )
+        val bluray = torrent("Arcane.S01E07.2160p.BluRay.REMUX.HEVC.DV-AAA", seeders = 40, gigabytes = 8.0)
+        val web = torrent("Arcane.S01E07.1080p.NF.WEB-DL.x264-BBB", seeders = 80, gigabytes = 1.4)
+
+        val queue = bestLinkQueue(
+            listOf(zx, bluray, web),
+            40,
+            ExpectedRelease("Arcane", season = 1, episode = 7),
+            memory(),
+            first = zx.p2pInfoHash,
+        )
+
+        assertEquals(listOf(bluray, web), queue.map { it.stream })
+    }
+
+    @Test
+    fun theNextEpisodesQueueLeadsWithThePlayingPackOnlyWhenItPassesTheRules() {
+        // Episode 8's list while episode 7 plays from a season pack: 4K packs, one sound and one starved.
+        val sound = torrent("Show S01 2160p WEB-DL x265-AAA\nShow.S01E08.2160p.WEB-DL.x265-AAA", seeders = 30, gigabytes = 4.0)
+        val starved = torrent("Show S01 2160p WEB-DL x265-BBB\nShow.S01E08.2160p.WEB-DL.x265-BBB", seeders = 90, gigabytes = 1.2)
+        val single = torrent("Show.S01E08.2160p.WEB-DL.x265-CCC", seeders = 80, gigabytes = 5.0)
+        val streams = listOf(sound, starved, single)
+        val expected = ExpectedRelease("Show", season = 1, episode = 8)
+
+        assertEquals(listOf(sound, single), bestLinkQueue(streams, 40, expected, memory(), first = sound.p2pInfoHash).map { it.stream })
+        assertEquals(listOf(single, sound), bestLinkQueue(streams, 40, expected, memory(), first = starved.p2pInfoHash).map { it.stream })
+    }
+
+    // Plays each try back with [reading]; a kept link reads on at [soloBitsPerSecond], asked before every second.
     private class FakeProbe(
         private val soloBitsPerSecond: Double = 0.0,
         // Seconds the kept link sends nothing at first, as an engine joining a swarm.
         private val silentSeconds: Int = 0,
         private val reading: (LinkProbeTarget) -> LinkReading,
     ) {
-        val probed = mutableListOf<List<LinkProbeTarget>>()
+        val probed = mutableListOf<LinkProbeTarget>()
+        val windows = mutableListOf<Long>()
         val kept = mutableListOf<Keep>()
         var readOnCalls = 0
         var lastHeld = 0L
 
-        suspend fun probe(
-            targets: List<LinkProbeTarget>,
-            windowMs: Long,
-            aheadSeconds: Int,
-            onReadings: (List<LinkReading>) -> Unit,
-            keep: (List<LinkReading>) -> Keep?,
-        ): List<LinkReading> {
-            probed += targets
-            val readings = targets.map(reading)
-            onReadings(readings)
-            keep(readings)?.let { chosen ->
+        suspend fun probe(target: LinkProbeTarget, windowMs: Long, keep: (LinkReading) -> Keep?): LinkReading {
+            probed += target
+            windows += windowMs
+            val read = reading(target)
+            keep(read)?.let { chosen ->
                 kept += chosen
                 // A link kept to buffer alone joins its swarm afresh.
-                var held = if (windowMs == 0L) 0L else chosen.reading.heldBytes
+                var held = if (windowMs == 0L) 0L else read.heldBytes
                 while (true) {
                     readOnCalls++
                     val silent = readOnCalls <= silentSeconds
@@ -386,38 +392,31 @@ class BestLinkFinderTest {
                 }
                 lastHeld = held
             }
-            return readings
+            return read
         }
     }
 
-    private fun passing(target: LinkProbeTarget) = read(target, samples(2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0))
+    private fun passing(target: LinkProbeTarget) = read(target, samples(2.0, 2.0, 2.0, 2.0, 2.0, 2.0))
 
-    // Sends at [share] of the bitrate for the whole window.
-    private fun slow(target: LinkProbeTarget, share: Double) = read(target, samples(*DoubleArray(9) { share }))
+    // Sends at [share] of the bitrate for the whole try.
+    private fun slow(target: LinkProbeTarget, share: Double) = read(target, samples(*DoubleArray(14) { share }))
 
     private fun memory(): LinkMemory {
         var stored: String? = null
         return LinkMemory(load = { stored }, save = { stored = it }, now = { 1_000_000L })
     }
 
-    private fun read(
-        target: LinkProbeTarget,
-        samples: List<LinkProbeSample>,
-        pieceBytes: Long? = null,
-        episodeFiles: Map<EpisodeKey, EpisodeFile> = emptyMap(),
-    ) = readLinkProbe(target, samples, pieceBytes, episodeFiles, finished = true)
+    private fun read(target: LinkProbeTarget, samples: List<LinkProbeSample>) =
+        readLinkProbe(target, samples, null, emptyMap(), finished = true)
 
-    private fun samples(vararg megabytesPerSecond: Double, peers: Int = 4) = buildList {
+    private fun samples(vararg megabytesPerSecond: Double) = buildList {
         var total = 0L
-        add(LinkProbeSample(1_000, 0, 0, 0, 1))
+        add(LinkProbeSample(1_000, 0, 1))
         megabytesPerSecond.forEach { rate ->
             total += (rate * 1_000_000).toLong()
-            add(LinkProbeSample((size + 1) * 1_000L, total, peers, peers, 1))
+            add(LinkProbeSample((size + 1) * 1_000L, total, 1))
         }
     }
-
-    private fun seasonFiles(episodes: IntRange) =
-        episodes.associate { EpisodeKey(1, it) to EpisodeFile(it - 1, "Show.S01E${it.toString().padStart(2, '0')}.mkv") }
 
     // 10 minutes of 1 MB/s video.
     private val short = LinkProbeTarget(
@@ -428,13 +427,21 @@ class BestLinkFinderTest {
         neededBitsPerSecond = 8_000_000.0,
     )
 
-    private fun target(id: String, resolution: DebridStreamResolution = DebridStreamResolution.P2160) = LinkProbeTarget(
+    private fun target(
+        id: String,
+        resolution: DebridStreamResolution = DebridStreamResolution.P2160,
+        doubtful: Boolean = false,
+    ) = LinkProbeTarget(
         stream = StreamItem(name = "Torrentio\n$id", addonName = "Torrentio", addonId = "addon:torrentio"),
         infoHash = id.repeat(40).take(40),
         resolution = resolution,
         sizeBytes = 2_400_000_000,
         neededBitsPerSecond = 8_000_000.0,
+        doubtful = doubtful,
     )
+
+    private fun LinkProbeTarget.needing(bitsPerSecond: Double) =
+        LinkProbeTarget(stream, infoHash, resolution, sizeBytes, bitsPerSecond, doubtful)
 
     private fun torrent(release: String, seeders: Int, gigabytes: Double): StreamItem = StreamItem(
         name = "Torrentio\n" + listOf("2160p" to "4k", "1080p" to "1080p", "720p" to "720p")
@@ -443,6 +450,6 @@ class BestLinkFinderTest {
         infoHash = release.hashCode().toUInt().toString(16).padStart(40, '0'),
         addonName = "Torrentio",
         addonId = "addon:torrentio",
-        behaviorHints = StreamBehaviorHints(filename = "$release.mkv"),
+        behaviorHints = StreamBehaviorHints(filename = "${release.substringAfterLast('\n')}.mkv"),
     )
 }
