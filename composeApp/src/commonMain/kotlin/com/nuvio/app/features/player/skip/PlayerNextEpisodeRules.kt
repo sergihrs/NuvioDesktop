@@ -34,7 +34,7 @@ object PlayerNextEpisodeRules {
         thresholdMinutesBeforeEnd: Float,
     ): Boolean {
         if (isShortPlaceholderDuration(durationMs)) return false
-        val outroSegments = skipIntervals.filter { it.type in OUTRO_SEGMENT_TYPES }
+        val outroSegments = outrosWithin(skipIntervals, durationMs)
 
         if (outroSegments.isNotEmpty()) {
             if (durationMs <= 0L) return false
@@ -137,6 +137,19 @@ object PlayerNextEpisodeRules {
     }
 
     val OUTRO_SEGMENT_TYPES = setOf("outro", "ed", "mixed-ed")
+
+    /**
+     * The outro segments that start before the last [OUTRO_FIT_MARGIN_MS] of a file of [durationMs]. Skip data timed
+     * on another release of the episode (another cut or frame rate) can put the outro at or past this file's end;
+     * such a segment is left out, so the user's threshold decides instead of a start that is never reached.
+     */
+    fun outrosWithin(skipIntervals: List<SkipInterval>, durationMs: Long): List<SkipInterval> =
+        skipIntervals.filter {
+            it.type in OUTRO_SEGMENT_TYPES &&
+                (durationMs <= 0L || it.startTime * 1_000.0 < durationMs - OUTRO_FIT_MARGIN_MS)
+        }
+
+    private const val OUTRO_FIT_MARGIN_MS = 2_000L
 
     private const val POST_CREDITS_GAP_MS = 5_000L
 
