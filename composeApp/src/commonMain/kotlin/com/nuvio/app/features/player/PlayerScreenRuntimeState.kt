@@ -289,6 +289,8 @@ internal class PlayerScreenRuntime(
     // "Next episode" came while the next link still buffered; "Play now" on that screen.
     var showNextEpisodeBuffering by mutableStateOf(false)
     var nextEpisodePlayNow = false
+    // The fastest the playing torrent has downloaded since its stream started.
+    var torrentPeakDownloadSpeed = 0L
     var pendingP2pSwitch by mutableStateOf<PendingPlayerP2pSwitch?>(null)
     var credentialRefreshJob by mutableStateOf<Job?>(null)
     var credentialRefreshAttemptedSourceUrl by mutableStateOf<String?>(null)

@@ -192,6 +192,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         playerControllerSourceUrl = null
         playbackSnapshot = PlayerPlaybackSnapshot()
         initialLoadCompleted = false
+        torrentPeakDownloadSpeed = 0L
 
         try {
             val localUrl = P2pStreamingEngine.startStream(
@@ -219,6 +220,11 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
             initialLoadCompleted = true
             removeFailedStreamFromCache()
         }
+    }
+
+    LaunchedEffect(p2pStreamingState) {
+        val state = p2pStreamingState as? P2pStreamingState.Streaming ?: return@LaunchedEffect
+        torrentPeakDownloadSpeed = maxOf(torrentPeakDownloadSpeed, state.downloadSpeed)
     }
 
     LaunchedEffect(p2pStreamingState, activeTorrentInfoHash) {

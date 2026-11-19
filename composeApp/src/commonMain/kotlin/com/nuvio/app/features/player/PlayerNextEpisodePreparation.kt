@@ -14,6 +14,7 @@ import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.P2pStreamingEngine
 import com.nuvio.app.features.p2p.P2pStreamingState
+import com.nuvio.app.features.p2p.formatP2pSpeed
 import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
 import com.nuvio.app.features.streams.BufferProgress
 import com.nuvio.app.features.streams.EpisodeKey
@@ -24,6 +25,7 @@ import com.nuvio.app.features.streams.LinkBuffering
 import com.nuvio.app.features.streams.LinkPreparing
 import com.nuvio.app.features.streams.linkWaitStatus
 import com.nuvio.app.features.streams.LinkProbe
+import com.nuvio.app.features.streams.LinkProbeTarget
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.bestLinkRungs
 import com.nuvio.app.features.streams.findBestLink
@@ -44,11 +46,12 @@ internal data class NextEpisodeBuffering(val videoId: String, val progress: Buff
 /**
  * Prepares the next episode's link [PrepareLeadMs] before the credits (where the skip data puts them, else
  * [FallbackCreditsMs] before the end), so the next episode starts at once even when the credits are skipped. This
- * episode's own torrent, when it holds the next one, is judged by what the player reads from it: its engine is
- * already in the swarm. The other links race as on the stream screen, for a pass bar that counts the
- * [PrebufferSeconds] of video the winner then reads ahead; that also checks a link remembered as proven, which may
- * have degraded. With no link passing, the fastest one buffers on until it plays without a stall. A torrent stream
- * of this episode still downloading is left the line until the credits, so the preparation never stalls it.
+ * episode's own torrent, when it holds the next one, is judged by what the player read from it: its engine is
+ * already in the swarm, and it keeps one stream per torrent, so the next file can only be read once this one's
+ * stream ends. The other links race as on the stream screen, for a pass bar that counts the [PrebufferSeconds] of
+ * video the winner then reads ahead; that also checks a link remembered as proven, which may have degraded. With no
+ * link passing, the fastest one buffers on until it plays without a stall. A torrent stream of this episode still
+ * downloading is left the line until the credits, so the preparation never stalls it.
  */
 internal fun PlayerScreenRuntime.maybePrepareNextEpisode() {
     if (!LinkProbe.isAvailable || nextEpisodePreparedFor == activePlaybackKey) return
@@ -109,11 +112,14 @@ private suspend fun PlayerScreenRuntime.prepare(episode: MetaVideo, currentHash:
     val rungs = bestLinkRungs(streams, runtimeMinutes, expected, linkMemory)
     rungs.flatten().firstOrNull { it.infoHash == currentHash && it.stream.namesEpisode(key) }?.let { own ->
         val streaming = P2pStreamingEngine.state.value as? P2pStreamingState.Streaming
-        val keepsUp = streaming != null && (
-            streaming.totalProgress >= DownloadedProgress ||
-                streaming.downloadSpeed * 8 >= own.neededBitsPerSecond *
-                noStallShare(PrebufferSeconds.toDouble(), own.runtimeSeconds)
-            )
+        val keepsUp = streaming != null && ownTorrentKeepsUp(own, streaming.totalProgress, torrentPeakDownloadSpeed)
+        log.i {
+            "Next episode S${season}E$number from the playing torrent: keepsUp=$keepsUp " +
+                "(file ${((streaming?.totalProgress ?: 0f) * 100).toInt()} %, " +
+                "peak ${formatP2pSpeed(torrentPeakDownloadSpeed)}, " +
+                "now ${formatP2pSpeed(streaming?.downloadSpeed ?: 0L)}, " +
+                "needs ${formatP2pSpeed(own.readAheadBitsPerSecond().toLong() / 8)})"
+        }
         if (keepsUp) {
             linkMemory.prove(own.infoHash)
             return own.stream
@@ -134,6 +140,19 @@ private suspend fun PlayerScreenRuntime.prepare(episode: MetaVideo, currentHash:
     linkMemory.rememberPack(parentMetaId, found.reading)
     return found.reading.target.stream
 }
+
+/**
+ * Whether the playing torrent carries its next episode [own] once [PrebufferSeconds] of it are read ahead: this
+ * episode's file is on disk, or the torrent read at the rate that needs. Its engine reads ahead in bursts and rests
+ * between them, so the fastest it read in this playback ([peakBytesPerSecond]) tells what it can give, not its rate at
+ * the moment.
+ */
+internal fun ownTorrentKeepsUp(own: LinkProbeTarget, fileProgress: Float, peakBytesPerSecond: Long): Boolean =
+    fileProgress >= DownloadedProgress || peakBytesPerSecond * 8.0 >= own.readAheadBitsPerSecond()
+
+/** The rate that plays [this] to its end without a stall once [PrebufferSeconds] of it are read ahead. */
+private fun LinkProbeTarget.readAheadBitsPerSecond(): Double =
+    neededBitsPerSecond * noStallShare(PrebufferSeconds.toDouble(), runtimeSeconds)
 
 /**
  * Plays the prepared next episode, or waits for it while it is still being found or buffered; pressed again while
