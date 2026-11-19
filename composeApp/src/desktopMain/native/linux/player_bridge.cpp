@@ -1958,10 +1958,7 @@ JNIEXPORT jlong JNICALL NP(create)(
         mpv_set_option_string(m, "keep-open", "yes");
         mpv_set_option_string(m, "volume-max", "200");
         mpv_set_option_string(m, "idle", "yes");
-        // gpu-next (libplacebo) applies Dolby Vision metadata, so profile 5 files
-        // (no HDR10/SDR base layer) play in the right colours instead of green
-        // and purple; gpu stays as the fallback, as on Windows.
-        mpv_set_option_string(m, "vo", "gpu-next,gpu");
+        mpv_set_option_string(m, "vo", "gpu");
         // Bring the VO/OSD up immediately (before the first decoded frame) so the
         // controls overlay — including the loading screen — can render via
         // overlay-add while a slow/non-faststart file is still opening, instead of
@@ -1978,7 +1975,7 @@ JNIEXPORT jlong JNICALL NP(create)(
 
         // Decoder config mirrors the macOS bridge for parity (mac: hwdec=auto +
         // gpu-hwdec-interop=auto + decoderPriority handling). gpu-hwdec-interop=auto
-        // lets the VO use direct hardware decode instead of the slow copy-back path.
+        // lets vo=gpu use direct hardware decode instead of the slow copy-back path.
         mpv_set_option_string(m, "audio-channels", "auto");
         // NUVIO_MPV_AUDIO_DEVICE pins mpv's audio output device (names from
         // `mpv --audio-device=help`) for HDMI/passthrough testing — same role
