@@ -9,8 +9,10 @@ import com.nuvio.app.features.streams.Keep
 import com.nuvio.app.features.streams.LinkProbeSample
 import com.nuvio.app.features.streams.LinkProbeTarget
 import com.nuvio.app.features.streams.LinkReading
+import com.nuvio.app.features.streams.noPeerYet
 import com.nuvio.app.features.streams.rateSinceFirstByte
 import com.nuvio.app.features.streams.readLinkProbe
+import com.nuvio.app.features.streams.triesOn
 import com.nuvio.engine.NuvioEngine
 import com.nuvio.engine.NuvioStream
 import java.io.File
@@ -43,7 +45,7 @@ private const val OFFLINE_AFTER_MS = 8_000L
 /**
  * Tries a torrent on an engine of its own (an engine reports its peers for all its torrents together), with upload
  * disabled. It reads its file from the start through the engine's loopback URL, as playback does, so the engine
- * fetches the head pieces first, until the link passes or its window ends; it ends early when no tracker or peer
+ * fetches the head pieces first, until the link passes or its try ends; it ends early when no tracker or peer
  * answers at all. A kept link's engine stays and reads on.
  *
  * Probes live in a folder of the cache that is emptied at startup and on exit, so nothing they fetched outlives the
@@ -66,7 +68,7 @@ internal object P2pLinkProbe {
         Thread({ probeRoot.deleteRecursively() }, "nuvio-link-probe-cleanup").start()
     }
 
-    suspend fun probe(target: LinkProbeTarget, windowMs: Long, keep: (LinkReading) -> Keep?): LinkReading =
+    suspend fun probe(target: LinkProbeTarget, trying: Boolean, keep: (LinkReading) -> Keep?): LinkReading =
         withContext(Dispatchers.IO) {
             P2pSettingsRepository.ensureLoaded()
             val probe = Probe(target, File(probeRoot, "probe-${probes.incrementAndGet()}"))
@@ -74,11 +76,13 @@ internal object P2pLinkProbe {
                 coroutineScope {
                     probe.start(this)
                     val startedAtMs = nowMs()
-                    while (nowMs() - startedAtMs < windowMs && probe.isReading) {
+                    while (trying && probe.isReading) {
                         delay(SAMPLE_INTERVAL_MS)
                         val elapsedMs = nowMs() - startedAtMs
                         probe.sample(elapsedMs)
-                        if (probe.reading(finished = false).passes) break
+                        val reading = probe.reading(finished = false)
+                        if (reading.passes || !reading.triesOn(elapsedMs)) break
+                        if (noPeerYet(reading.heldBytes, probe.peers, elapsedMs)) break
                         if (elapsedMs >= OFFLINE_AFTER_MS && !probe.reachedNetwork()) break
                     }
                     val reading = probe.reading(finished = true)
@@ -145,6 +149,10 @@ internal object P2pLinkProbe {
         private var pieceBytes: Long? = null
 
         @Volatile
+        var peers = 0
+            private set
+
+        @Volatile
         private var episodeFiles: Map<EpisodeKey, EpisodeFile> = emptyMap()
         private var job: Job? = null
 
@@ -194,6 +202,7 @@ internal object P2pLinkProbe {
                     }
             }
             val stats = activeEngine.stats.value
+            peers = stats.connectedPeers
             synchronized(samples) {
                 samples += LinkProbeSample(
                     elapsedMs = elapsedMs,

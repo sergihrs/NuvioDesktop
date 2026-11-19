@@ -32,6 +32,40 @@ class BestLinkFinderTest {
     }
 
     @Test
+    fun aLinkRampingUpPassesOnItsLastFiveSeconds() {
+        // 0.2, then 1.4 MB/s from the fifth second: 1.15 MB/s on average by the tenth, 1.4 over its last five.
+        val ramping = read(target, samples(0.2, 0.2, 0.2, 0.2, 1.4, 1.4, 1.4, 1.4, 1.4))
+        assertTrue(ramping.bitsPerSecond < 10_000_000)
+        assertEquals(11_200_000.0, ramping.recentBitsPerSecond, 1.0)
+        assertTrue(ramping.passes)
+        assertTrue(ramping.rising)
+        // Steady at 1.2: neither rate passes, and it does not rise.
+        val steady = read(target, samples(*DoubleArray(12) { 1.2 }))
+        assertFalse(steady.passes)
+        assertFalse(steady.rising)
+    }
+
+    @Test
+    fun aTryRunsOnPastFifteenSecondsOnlyWhileItsRateRisesAndNeverPastThirty() {
+        val rising = read(target, samples(0.1, 0.1, 0.1, 0.1, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6))
+        val flat = read(target, samples(*DoubleArray(10) { 0.5 }))
+
+        assertTrue(rising.rising)
+        assertTrue(rising.triesOn(20_000))
+        assertFalse(rising.triesOn(MaxTryMs))
+        assertTrue(flat.triesOn(14_000))
+        assertFalse(flat.triesOn(TryWindowMs))
+    }
+
+    @Test
+    fun aLinkWithoutPeerOrByteAfterTenSecondsIsGivenUpEarly() {
+        assertFalse(noPeerYet(heldBytes = 0, peers = 0, elapsedMs = 9_000))
+        assertTrue(noPeerYet(heldBytes = 0, peers = 0, elapsedMs = 10_000))
+        assertFalse(noPeerYet(heldBytes = 0, peers = 1, elapsedMs = 14_000))
+        assertFalse(noPeerYet(heldBytes = 1, peers = 0, elapsedMs = 14_000))
+    }
+
+    @Test
     fun aFastLinkThatHasNotYetReadFiveSecondsOfVideoDoesNotPass() {
         val reading = read(target, samples(2.0, 2.0))
 
@@ -85,6 +119,18 @@ class BestLinkFinderTest {
     }
 
     @Test
+    fun theFallbackGoesByTheRecentRate() {
+        // Ramping to 0.98 of its bitrate over the last five seconds (ready in 9 minutes), against a link holding 0.6
+        // throughout (35 minutes).
+        val ramping = read(target, samples(0.05, 0.05, 0.05, 0.05, 0.05, 0.98, 0.98, 0.98, 0.98, 0.98))
+        val steady = read(target("b"), samples(*DoubleArray(10) { 0.6 }))
+
+        assertTrue(ramping.bitsPerSecond < steady.bitsPerSecond)
+        assertEquals(ramping, quickestToBuffer(listOf(steady, ramping)))
+        assertFalse(tooSlowToBuffer(ramping))
+    }
+
+    @Test
     fun theFallbackIsTheTrustedLinkReadySoonestAtItsOwnRateAndTheEarlierOneOnATie() {
         val first = read(target, samples(1.0, 1.0, 1.0))
         val second = read(target("b"), samples(1.0, 1.0, 1.0))
@@ -109,7 +155,7 @@ class BestLinkFinderTest {
         assertIs<FinderOutcome.Found>(outcome)
         assertEquals(queue[1], outcome.reading.target)
         assertEquals(queue.take(2), probe.probed)
-        assertEquals(listOf(TryWindowMs, TryWindowMs), probe.windows)
+        assertEquals(listOf(true, true), probe.tryings)
         assertTrue(memory.isProven(queue[1].infoHash))
         assertFalse(memory.isProven(queue[0].infoHash))
     }
@@ -125,7 +171,7 @@ class BestLinkFinderTest {
         assertIs<FinderOutcome.Found>(outcome)
         assertEquals(short, outcome.reading.target)
         assertEquals(listOf(slower, short, short), probe.probed)
-        assertEquals(0L, probe.windows.last())
+        assertFalse(probe.tryings.last())
         // 0.9 of the bitrate, counted as 0.72: 28 % of the 600 s runtime held first.
         assertEquals(168_000_000.0, progress.last().neededBytes.toDouble(), 1.0)
         assertTrue(progress.last().heldBytes >= progress.last().neededBytes)
@@ -371,19 +417,19 @@ class BestLinkFinderTest {
         private val reading: (LinkProbeTarget) -> LinkReading,
     ) {
         val probed = mutableListOf<LinkProbeTarget>()
-        val windows = mutableListOf<Long>()
+        val tryings = mutableListOf<Boolean>()
         val kept = mutableListOf<Keep>()
         var readOnCalls = 0
         var lastHeld = 0L
 
-        suspend fun probe(target: LinkProbeTarget, windowMs: Long, keep: (LinkReading) -> Keep?): LinkReading {
+        suspend fun probe(target: LinkProbeTarget, trying: Boolean, keep: (LinkReading) -> Keep?): LinkReading {
             probed += target
-            windows += windowMs
+            tryings += trying
             val read = reading(target)
             keep(read)?.let { chosen ->
                 kept += chosen
                 // A link kept to buffer alone joins its swarm afresh.
-                var held = if (windowMs == 0L) 0L else read.heldBytes
+                var held = if (trying) read.heldBytes else 0L
                 while (true) {
                     readOnCalls++
                     val silent = readOnCalls <= silentSeconds

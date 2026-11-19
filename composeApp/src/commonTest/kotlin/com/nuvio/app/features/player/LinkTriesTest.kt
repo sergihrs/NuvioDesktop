@@ -7,6 +7,7 @@ import com.nuvio.app.features.streams.TryWindowMs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.streams_best_link_no_peers
 import nuvio.composeapp.generated.resources.streams_best_link_too_slow
@@ -55,6 +56,45 @@ class LinkTriesTest {
 
         // 16 MiB in its first second: well past what it needs, whatever the link before it read.
         assertEquals(LinkTryStep.Keep, tries.judge(tries.read(1_000, 16L shl 20), 16_000))
+    }
+
+    // Arcane S1E7's 4K Blu-ray pack (24.9 Mbit/s) in the three evening starts that ended "too slow" (2026-11-19, C3
+    // runs 7-9): the file bytes held each second since its stream was ready, ready that long after the try began.
+    private val bluray = LinkProbeTarget(
+        stream = StreamItem(name = "Torrentio\n4k", addonName = "Torrentio", addonId = "addon:torrentio"),
+        infoHash = "9360db554ab319ba8253360a1af3d5030bea4422",
+        resolution = DebridStreamResolution.P2160,
+        sizeBytes = 7_610_890_620,
+        neededBitsPerSecond = 24_896_000.0,
+    )
+    private val run7 = 1_700L to listOf(0L, 0L, 598146L, 680066L, 748986L, 778370L, 794754L, 1228431L, 1228431L,
+        1228431L, 14649810L, 15862226L, 21531090L, 21858770L, 22251986L)
+    private val run8 = 2_600L to listOf(0L, 0L, 16644L, 237698L, 270466L, 336002L, 336002L, 1351810L, 1412039L,
+        4360658L, 5654994L, 5654994L, 6965714L, 6982098L)
+    private val run9 = 2_200L to listOf(0L, 139394L, 319618L, 339386L, 372154L, 434306L, 1166279L, 2853330L, 3525074L,
+        4508114L, 6130130L, 8866258L, 8997330L, 15763922L)
+
+    // The steps of a try of [bluray], first in its queue, over a measured trace.
+    private fun replay(trace: Pair<Long, List<Long>>): List<LinkTryStep> {
+        val tries = LinkTries(listOf(bluray, hd, sd))
+        return trace.second.mapIndexed { second, held ->
+            tries.judge(tries.read(second * 1_000L, held), trace.first + second * 1_000L)
+        }
+    }
+
+    @Test
+    fun theEveningBlurayThatRampedToItsRateIsKept() {
+        // Its last five seconds reach 32.5 Mbit/s twelve seconds after it was ready; on average 14 Mbit/s.
+        val steps = replay(run7)
+        assertEquals(LinkTryStep.Keep, steps[12])
+        assertTrue(steps.take(12).all { it == LinkTryStep.Wait })
+    }
+
+    @Test
+    fun theEveningBluraysStillRisingAtFifteenSecondsAreTriedOn() {
+        // 8.9 and 19.6 Mbit/s over their last five seconds, rising: both went on to the next link before.
+        assertTrue(replay(run8).all { it == LinkTryStep.Wait })
+        assertTrue(replay(run9).all { it == LinkTryStep.Wait })
     }
 
     @Test

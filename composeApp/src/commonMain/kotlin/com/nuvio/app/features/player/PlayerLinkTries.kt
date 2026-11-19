@@ -15,12 +15,13 @@ import com.nuvio.app.features.streams.LinkProbeSample
 import com.nuvio.app.features.streams.LinkProbeTarget
 import com.nuvio.app.features.streams.LinkReading
 import com.nuvio.app.features.streams.NoStallBuffer
-import com.nuvio.app.features.streams.TryWindowMs
 import com.nuvio.app.features.streams.linkBufferingStatus
 import com.nuvio.app.features.streams.linkMemory
+import com.nuvio.app.features.streams.noPeerYet
 import com.nuvio.app.features.streams.quickestToBuffer
 import com.nuvio.app.features.streams.readLinkProbe
 import com.nuvio.app.features.streams.tooSlowToBuffer
+import com.nuvio.app.features.streams.triesOn
 import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -34,8 +35,8 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * The links a playback was started with, best first. The first one plays at once and its own loading is its try; one
- * that has not passed after [TryWindowMs] gives way, in place, to the next. With none passing, the one tried that
- * would be ready soonest buffers until it plays without a stall.
+ * that has not passed when its try ends ([triesOn]) gives way, in place, to the next. With none passing, the one tried
+ * that would be ready soonest buffers until it plays without a stall.
  */
 internal class LinkTries(val queue: List<LinkProbeTarget>) {
     var index by mutableIntStateOf(0)
@@ -61,10 +62,13 @@ internal class LinkTries(val queue: List<LinkProbeTarget>) {
     /** The links still to try, the current one first. */
     val left: List<LinkProbeTarget> get() = queue.drop(index)
 
-    /** What follows a reading of the current link [elapsedMs] into its try; [failed] when its stream broke off. */
+    /**
+     * What follows a reading of the current link [elapsedMs] into its try; [failed] when its stream broke off or it
+     * has had no peer for too long ([noPeerYet]).
+     */
     fun judge(reading: LinkReading, elapsedMs: Long, failed: Boolean = false): LinkTryStep {
         if (reading.passes) return LinkTryStep.Keep
-        if (elapsedMs < TryWindowMs && !failed) return LinkTryStep.Wait
+        if (!failed && reading.triesOn(elapsedMs)) return LinkTryStep.Wait
         tried += reading
         if (index + 1 < queue.size) {
             index++
@@ -128,13 +132,20 @@ private suspend fun PlayerScreenRuntime.tryLink(tries: LinkTries) {
         } else {
             tries.read(0, 0)
         }
-        val failed = state is P2pStreamingState.Error
-        val step = tries.judge(reading, start.elapsedNow().inWholeMilliseconds, failed)
+        val elapsedMs = start.elapsedNow().inWholeMilliseconds
+        val peers = when (state) {
+            is P2pStreamingState.Connecting -> state.peers
+            is P2pStreamingState.Streaming -> state.peers
+            else -> 0
+        }
+        val failed = state is P2pStreamingState.Error || noPeerYet(reading.heldBytes, peers, elapsedMs)
+        val step = tries.judge(reading, elapsedMs, failed)
         if (step != LinkTryStep.Wait) {
             log.i {
-                "${step::class.simpleName} after $position for ${start.elapsedNow().inWholeSeconds} s: " +
+                "${step::class.simpleName} after $position for ${elapsedMs / 1000} s: " +
                     "${reading.heldBytes shr 20} MiB at ${reading.bitsPerSecond.toLong() / 1000} kbit/s, " +
-                    "needs ${target.neededBitsPerSecond.toLong() / 1000}"
+                    "recently ${reading.recentBitsPerSecond.toLong() / 1000}, " +
+                    "needs ${target.neededBitsPerSecond.toLong() / 1000}, $peers peers"
             }
         }
         when (step) {

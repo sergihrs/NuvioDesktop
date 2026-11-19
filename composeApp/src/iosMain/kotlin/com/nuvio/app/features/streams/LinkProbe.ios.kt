@@ -3,7 +3,7 @@ package com.nuvio.app.features.streams
 internal actual object LinkProbe {
     actual val isAvailable: Boolean = false
 
-    actual suspend fun probe(target: LinkProbeTarget, windowMs: Long, keep: (LinkReading) -> Keep?): LinkReading =
+    actual suspend fun probe(target: LinkProbeTarget, trying: Boolean, keep: (LinkReading) -> Keep?): LinkReading =
         throw UnsupportedOperationException("No link probe on this platform")
 
     actual suspend fun adoptPrepared(infoHash: String): Boolean = false

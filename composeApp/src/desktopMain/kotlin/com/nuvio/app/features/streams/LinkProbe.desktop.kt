@@ -9,8 +9,8 @@ internal actual object LinkProbe {
     actual val isAvailable: Boolean = true
     private val store = DesktopStorage.store("nuvio_link_memory")
 
-    actual suspend fun probe(target: LinkProbeTarget, windowMs: Long, keep: (LinkReading) -> Keep?): LinkReading =
-        P2pLinkProbe.probe(target, windowMs, keep)
+    actual suspend fun probe(target: LinkProbeTarget, trying: Boolean, keep: (LinkReading) -> Keep?): LinkReading =
+        P2pLinkProbe.probe(target, trying, keep)
 
     actual suspend fun adoptPrepared(infoHash: String): Boolean = P2pLinkProbe.adoptPrepared(infoHash)
 
