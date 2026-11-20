@@ -129,7 +129,7 @@ fun main(args: Array<String>) {
 
         SwingWindow(
             onCloseRequest = {
-                DesktopAppExit.begin()
+                DesktopAppExit.beginWindowClose()
                 P2pStreamingEngine.shutdown()
                 DiscordPresenceManager.shutdown()
                 SentryInitializer.close()

@@ -22,12 +22,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <clocale>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <cstdlib>
 #include <set>
@@ -333,7 +335,13 @@ std::string joinHeaderFields(const std::vector<std::string> &headers) {
     return joined;
 }
 
-Player *asPlayer(jlong handle) { return reinterpret_cast<Player *>(handle); }
+// Null for a handle that is no longer live: Kotlin may still hold it after
+// disposeAll() tore every player down at exit.
+Player *asPlayer(jlong handle) {
+    auto *player = reinterpret_cast<Player *>(handle);
+    std::lock_guard<std::mutex> lk(gLiveMutex);
+    return gLivePlayers.count(player) ? player : nullptr;
+}
 
 // ---- WebKitGTK controls overlay -----------------------------------------
 // The controls are the SAME shared HTML page macOS/Windows use. JS talks to
@@ -1835,6 +1843,23 @@ void runEventLoop(Player *player) {
     }
 }
 
+// Frees a player that its caller has already taken out of gLivePlayers, so
+// in-flight GTK timers bail before the free.
+void destroyPlayer(JNIEnv *env, Player *player) {
+    // Tear the overlay down on the GTK thread before freeing the player.
+    // Unconditionally: gtkWindow is written by the GTK thread, so reading it
+    // here races a still-queued createWebviewOnGtk (fast open->close). The
+    // invoke queue is FIFO — a pending create bails on !playerAlive first, and
+    // destroyWebviewOnGtk checks every field it touches.
+    gtkSync([player] { destroyWebviewOnGtk(player); });
+    player->running.store(false);
+    if (player->mpv) mpv_wakeup(player->mpv);
+    if (player->eventThread.joinable()) player->eventThread.join();
+    if (player->eventSink) env->DeleteGlobalRef(player->eventSink);
+    if (player->mpv) mpv_terminate_destroy(player->mpv);
+    delete player;
+}
+
 } // namespace
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
@@ -2071,8 +2096,7 @@ JNIEXPORT jlong JNICALL NP(create)(
 }
 
 JNIEXPORT void JNICALL NP(dispose)(JNIEnv *env, jobject, jlong handle) {
-    Player *player = asPlayer(handle);
-    if (!player) return;
+    Player *player = reinterpret_cast<Player *>(handle);
     // Mark not-live first so any in-flight GTK timer bails before we free it.
     // The erase doubles as an idempotency gate: a second dispose of the same
     // handle must not re-run teardown on freed memory.
@@ -2080,18 +2104,34 @@ JNIEXPORT void JNICALL NP(dispose)(JNIEnv *env, jobject, jlong handle) {
         std::lock_guard<std::mutex> lk(gLiveMutex);
         if (gLivePlayers.erase(player) == 0) return;
     }
-    // Tear the overlay down on the GTK thread before freeing the player.
-    // Unconditionally: gtkWindow is written by the GTK thread, so reading it
-    // here races a still-queued createWebviewOnGtk (fast open->close). The
-    // invoke queue is FIFO — a pending create bails on !playerAlive first, and
-    // destroyWebviewOnGtk checks every field it touches.
-    gtkSync([player] { destroyWebviewOnGtk(player); });
-    player->running.store(false);
-    if (player->mpv) mpv_wakeup(player->mpv);
-    if (player->eventThread.joinable()) player->eventThread.join();
-    if (player->eventSink) env->DeleteGlobalRef(player->eventSink);
-    if (player->mpv) mpv_terminate_destroy(player->mpv);
-    delete player;
+    destroyPlayer(env, player);
+}
+
+// Called from a JVM shutdown hook: stop every player before the process exits.
+// Otherwise libc's exit handlers unload EGL/Mesa while mpv's VO thread is still
+// drawing, which crashes or corrupts the heap (seen on SIGTERM, e.g. logout).
+JNIEXPORT void JNICALL NP(disposeAll)(JNIEnv *, jobject) {
+    std::set<Player *> players;
+    {
+        std::lock_guard<std::mutex> lk(gLiveMutex);
+        players.swap(gLivePlayers);
+    }
+    if (players.empty()) return;
+    // On a worker, and waited for at most 2 s: if mpv_terminate_destroy blocks,
+    // the exit must not hang on it.
+    auto done = std::make_shared<SyncCall>();
+    std::thread([players, done] {
+        JNIEnv *env = nullptr;
+        if (gVm->AttachCurrentThreadAsDaemon(reinterpret_cast<void **>(&env), nullptr) == JNI_OK) {
+            for (Player *player : players) destroyPlayer(env, player);
+            gVm->DetachCurrentThread();
+        }
+        std::lock_guard<std::mutex> lk(done->m);
+        done->done = true;
+        done->cv.notify_all();
+    }).detach();
+    std::unique_lock<std::mutex> lk(done->m);
+    done->cv.wait_for(lk, std::chrono::seconds(2), [&] { return done->done; });
 }
 
 JNIEXPORT void JNICALL NP(setPaused)(JNIEnv *, jobject, jlong handle, jboolean paused) {
