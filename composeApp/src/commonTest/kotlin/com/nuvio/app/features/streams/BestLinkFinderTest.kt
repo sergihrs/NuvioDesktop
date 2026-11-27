@@ -131,15 +131,13 @@ class BestLinkFinderTest {
     }
 
     @Test
-    fun theFallbackIsTheTrustedLinkReadySoonestAtItsOwnRateAndTheEarlierOneOnATie() {
+    fun theFallbackIsTheLinkReadySoonestAtItsOwnRateAndTheEarlierOneOnATie() {
         val first = read(target, samples(1.0, 1.0, 1.0))
         val second = read(target("b"), samples(1.0, 1.0, 1.0))
         // Twice as fast, but a quarter of what its 64 Mbit/s needs: over ten minutes to buffer.
         val fasterUhd = read(target("c").needing(64_000_000.0), samples(2.0, 2.0, 2.0))
-        val fasterDoubtful = read(target("d", doubtful = true), samples(5.0, 5.0, 5.0))
 
-        assertEquals(first, quickestToBuffer(listOf(fasterUhd, first, second, fasterDoubtful)))
-        assertEquals(fasterDoubtful, quickestToBuffer(listOf(fasterDoubtful)))
+        assertEquals(first, quickestToBuffer(listOf(fasterUhd, first, second)))
         assertFalse(tooSlowToBuffer(first))
         assertTrue(tooSlowToBuffer(fasterUhd))
     }
@@ -352,14 +350,46 @@ class BestLinkFinderTest {
     }
 
     @Test
-    fun aLinkNamedForAnotherTitleComesAfterTheOthersOfItsResolution() {
-        val wrong = torrent("One.Piece.2023.S02E01.2160p.WEB-DL.x265-AAA", seeders = 900, gigabytes = 4.0)
-        val right = torrent("Arcane.S02E01.2160p.WEB-DL.x265-BBB", seeders = 100, gigabytes = 4.0)
+    fun aLinkWhoseFileIsAnotherShowIsNeverTriedThoughItIsTheOnlyOther4k() {
+        // Arcane S02E05 with the user's quality filter, 2026-11-27: the 4K "Arcane.2021.S02…-Vyndros" holds One
+        // Piece's S02E05 and played second, before the 1080p links.
+        val queue = bestLinkQueue(arcaneS02E05, 43, arcaneS02E05Release, memory())
 
-        val queue = bestLinkQueue(listOf(wrong, right), 40, ExpectedRelease("Arcane", season = 2, episode = 1), memory())
+        assertEquals(listOf(TheBlackKing4k, Flux1080p), queue.map { it.infoHash })
+    }
 
-        assertEquals(listOf(right, wrong), queue.map { it.stream })
-        assertTrue(queue[1].doubtful)
+    @Test
+    fun aRememberedLinkWhoseFileIsAnotherShowDoesNotLead() {
+        // The reuse-last-link entry the user's S02E05 left behind.
+        val queue = bestLinkQueue(arcaneS02E05, 43, arcaneS02E05Release, memory(), first = OnePiece4k)
+
+        assertEquals(listOf(TheBlackKing4k, Flux1080p), queue.map { it.infoHash })
+        // A remembered link whose name fits still leads.
+        assertEquals(
+            listOf(Flux1080p, TheBlackKing4k, SuccessfulCrab1080p),
+            bestLinkQueue(arcaneS02E05, 43, arcaneS02E05Release, memory(), first = Flux1080p).map { it.infoHash },
+        )
+    }
+
+    @Test
+    fun theNextEpisodeIsNeverFoundInAPlayingTorrentWhoseFileIsAnotherShow() = runTest {
+        // The next episode prepared while the One Piece torrent plays, which leads its queue only when it qualifies:
+        // at 7.2 Mbit/s the 4K fails its try and the 1080p passes, the One Piece link is never tried.
+        val queue = bestLinkQueue(arcaneS02E05, 43, arcaneS02E05Release, memory(), first = OnePiece4k)
+        val probe = FakeProbe(soloBitsPerSecond = 7_200_000.0) { slow(it, 0.9) }
+
+        val outcome = findBestLink(queue, memory(), prebufferSeconds = 120, probe = probe::probe)
+
+        assertEquals(listOf(TheBlackKing4k, Flux1080p), probe.probed.map { it.infoHash })
+        assertEquals(Flux1080p, assertIs<FinderOutcome.Found>(outcome).reading.target.infoHash)
+    }
+
+    @Test
+    fun withNoLinkWhoseNameFitsNoneIsTriedAndTheListIsLeftToTheUser() {
+        val doubtful = arcaneS02E05.filter { it.p2pInfoHash == OnePiece4k } +
+            torrent("One.Piece.2023.S02E05.1080p.WEB-DL.x265-AAA", seeders = 300, gigabytes = 1.6)
+
+        assertTrue(bestLinkQueue(doubtful, 43, arcaneS02E05Release, memory()).isEmpty())
     }
 
     @Test
@@ -408,6 +438,23 @@ class BestLinkFinderTest {
         assertEquals(listOf(sound, single), bestLinkQueue(streams, 40, expected, memory(), first = sound.p2pInfoHash).map { it.stream })
         assertEquals(listOf(single, sound), bestLinkQueue(streams, 40, expected, memory(), first = starved.p2pInfoHash).map { it.stream })
     }
+
+    // Part of the public Torrentio list of Arcane S02E05 (2026-11-27), within the user's quality filter: their queue
+    // that evening was TheBlackKing4k, OnePiece4k, Flux1080p.
+    private val arcaneS02E05 = StreamParser.parse(
+        """{"streams":[
+            {"name":"Torrentio\n4k","title":"Arcane.2021.S02.2160p.10bit.NF.WEBRip.DDP5.1.HEVC.x265-Vyndros\nOne.Piece.(2023).S02E05.Wax.On.Wax.Off.2160p.10bit.NF.WEB-DL.DDP5.1.HEVC-Vyndros.mkv\n👤 61 💾 4.13 GB ⚙️ ThePirateBay","infoHash":"c1556503b936761b2d548e9de7d553d3b38ff63d","fileIdx":0,"behaviorHints":{"bingeGroup":"torrentio|c1556503b936761b2d548e9de7d553d3b38ff63d","filename":"One.Piece.(2023).S02E05.Wax.On.Wax.Off.2160p.10bit.NF.WEB-DL.DDP5.1.HEVC-Vyndros.mkv"}},
+            {"name":"Torrentio\n4k","title":"Arcane.S02.2160p.ENG.ITA.H265-TheBlackKing\nArcane.S02E05.2160p.ENG.ITA.H265-TheBlackKing.mkv\n👤 22 💾 6.55 GB ⚙️ ThePirateBay\n🇬🇧 / 🇮🇹","infoHash":"62933dbdbbf5811b80d06f25d6202c9c04d0e66f","fileIdx":7,"behaviorHints":{"bingeGroup":"torrentio|62933dbdbbf5811b80d06f25d6202c9c04d0e66f","filename":"Arcane.S02E05.2160p.ENG.ITA.H265-TheBlackKing.mkv"}},
+            {"name":"Torrentio\n1080p","title":"Arcane.S02.COMPLETE.REPACK.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-FLUX[TGx]\nArcane.S02E05.Blisters.and.Bedrock.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-FLUX.mkv\n👤 411 💾 1.61 GB ⚙️ TorrentGalaxy","infoHash":"32a3f11f9cca920f4af99bba725d7ae0bf9e10e9","fileIdx":4,"behaviorHints":{"bingeGroup":"torrentio|32a3f11f9cca920f4af99bba725d7ae0bf9e10e9","filename":"Arcane.S02E05.Blisters.and.Bedrock.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-FLUX.mkv"}},
+            {"name":"Torrentio\n1080p","title":"Arcane.S02E05.1080p.WEB.H264-SuccessfulCrab[TGx]\n👤 123 💾 1.61 GB ⚙️ TorrentGalaxy","infoHash":"5a94aee03c44592a4c71f212e7eca1e3d49b3b38","fileIdx":1,"behaviorHints":{"bingeGroup":"torrentio|1080p|successfulcrab","filename":"arcane.s02e05.1080p.web.h264-successfulcrab.mkv"}},
+            {"name":"Torrentio\n1080p","title":"Arcane S02E05 Blisters and Bedrock 1080p NF WEB-DL DDP5 1 Atmos H 264-FLUX[TGx]\n👤 6 💾 1.61 GB ⚙️ TorrentGalaxy","infoHash":"2c85c1539b359266f1f443e07cdeb6f1bc36f9c0","fileIdx":0,"behaviorHints":{"bingeGroup":"torrentio|1080p|FLUX","filename":"Arcane S02E05 Blisters and Bedrock 1080p NF WEB-DL DDP5 1 Atmos H 264-FLUX.mkv"}},
+            {"name":"Torrentio\n1080p","title":"Arcane S02E05 1080p x265-ELiTE\n👤 4 💾 484.12 MB ⚙️ EZTV","infoHash":"bb7b1c4a59015020059ba3c80676ef50a9727d93","fileIdx":0,"behaviorHints":{"bingeGroup":"torrentio|1080p|ELiTE","filename":"Arcane S02E05 1080p x265-ELiTE[EZTVx.to].mkv"}},
+            {"name":"Torrentio\n1080p","title":"Arcane S02E05 Blisters and Bedrock 1080p NF WEB-DL DD 5 1 Atmos H 264-playWEB\n👤 1 💾 1.61 GB ⚙️ EZTV","infoHash":"911c012e9776eccf6b98f41d20e1228b7f3068c8","fileIdx":0,"behaviorHints":{"bingeGroup":"torrentio|1080p|playWEB","filename":"Arcane S02E05 Blisters and Bedrock 1080p NF WEB-DL DD 5 1 Atmos H 264-playWEB[EZTVx.to].mkv"}}
+        ]}""",
+        "Torrentio",
+        "addon:torrentio",
+    )
+    private val arcaneS02E05Release = ExpectedRelease("Arcane", originalTitle = "Arcane", season = 2, episode = 5)
 
     // Plays each try back with [reading]; a kept link reads on at [soloBitsPerSecond], asked before every second.
     private class FakeProbe(
@@ -476,18 +523,16 @@ class BestLinkFinderTest {
     private fun target(
         id: String,
         resolution: DebridStreamResolution = DebridStreamResolution.P2160,
-        doubtful: Boolean = false,
     ) = LinkProbeTarget(
         stream = StreamItem(name = "Torrentio\n$id", addonName = "Torrentio", addonId = "addon:torrentio"),
         infoHash = id.repeat(40).take(40),
         resolution = resolution,
         sizeBytes = 2_400_000_000,
         neededBitsPerSecond = 8_000_000.0,
-        doubtful = doubtful,
     )
 
     private fun LinkProbeTarget.needing(bitsPerSecond: Double) =
-        LinkProbeTarget(stream, infoHash, resolution, sizeBytes, bitsPerSecond, doubtful)
+        LinkProbeTarget(stream, infoHash, resolution, sizeBytes, bitsPerSecond)
 
     private fun torrent(release: String, seeders: Int, gigabytes: Double): StreamItem = StreamItem(
         name = "Torrentio\n" + listOf("2160p" to "4k", "1080p" to "1080p", "720p" to "720p")
@@ -499,3 +544,8 @@ class BestLinkFinderTest {
         behaviorHints = StreamBehaviorHints(filename = "${release.substringAfterLast('\n')}.mkv"),
     )
 }
+
+private const val OnePiece4k = "c1556503b936761b2d548e9de7d553d3b38ff63d"
+private const val TheBlackKing4k = "62933dbdbbf5811b80d06f25d6202c9c04d0e66f"
+private const val Flux1080p = "32a3f11f9cca920f4af99bba725d7ae0bf9e10e9"
+private const val SuccessfulCrab1080p = "5a94aee03c44592a4c71f212e7eca1e3d49b3b38"

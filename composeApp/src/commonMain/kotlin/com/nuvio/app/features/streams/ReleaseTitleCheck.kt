@@ -19,7 +19,8 @@ internal data class ExpectedRelease(
  * remake or a sequel), a file named for another episode, an extra (a creditless ending, a music video), or a title in
  * another language than the original's: a dubbed release. A name that can't tell (no title in it, another script) is
  * no doubt; neither is a romanised original title the list names next to [expected]'s when the original is in
- * another script ("Kimi no Na wa" for "君の名は。"). A doubt only ranks a stream down.
+ * another script ("Kimi no Na wa" for "君の名は。"). A doubt ranks a stream down in the list and keeps it out of the
+ * links played without a pick (see [bestLinkQueue]).
  */
 internal class ReleaseTitleCheck(private val expected: ExpectedRelease, streams: List<StreamItem>) {
     // The whole title, and for one with a subtitle ("Dune: Part Two") also its main title, which a movie's year then

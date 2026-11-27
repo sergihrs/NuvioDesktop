@@ -71,15 +71,11 @@ class LinkMemoryTest {
     }
 
     @Test
-    fun aTorrentWithASingleEpisodeOrADoubtfulNameIsNoPack() {
+    fun aTorrentWithASingleEpisodeIsNoPack() {
         val stream = StreamItem(infoHash = hash, addonName = "Torrentio", addonId = "addon:torrentio")
         memory.prove(hash)
         memory.rememberPack("tt1", target(stream), mapOf(EpisodeKey(1, 1) to EpisodeFile(0, "Show.S01E01.mkv")))
         assertNull(memory.packStream("tt1", EpisodeKey(1, 1)))
-
-        val files = (1..3).associate { EpisodeKey(1, it) to EpisodeFile(it, "Other.S01E0$it.mkv") }
-        memory.rememberPack("tt1", target(stream, doubtful = true), files)
-        assertNull(memory.packStream("tt1", EpisodeKey(1, 2)))
     }
 
     // A reading of a link that sent nothing while the network answered.
@@ -91,12 +87,11 @@ class LinkMemoryTest {
         finished = true,
     )
 
-    private fun target(stream: StreamItem, doubtful: Boolean = false) = LinkProbeTarget(
+    private fun target(stream: StreamItem) = LinkProbeTarget(
         stream = stream,
         infoHash = hash,
         resolution = DebridStreamResolution.P1080,
         sizeBytes = 1L shl 30,
         neededBitsPerSecond = 4_000_000.0,
-        doubtful = doubtful,
     )
 }

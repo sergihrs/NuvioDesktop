@@ -47,13 +47,13 @@ internal class LinkMemory(
     }
 
     /**
-     * Remembers the link [found] as the pack [showId] plays from, with its file for each episode: when it holds more
-     * than one, and its name fits the show.
+     * Remembers the link [found] as the pack [showId] plays from, with its file for each episode, when it holds more
+     * than one.
      */
     fun rememberPack(showId: String, found: LinkProbeTarget, episodeFiles: Map<EpisodeKey, EpisodeFile>) {
         val stream = found.stream
         val infoHash = stream.p2pInfoHash ?: return
-        if (episodeFiles.size < 2 || found.doubtful) return
+        if (episodeFiles.size < 2) return
         update { links, packs ->
             val pack = RememberedPack(
                 infoHash = infoHash,
