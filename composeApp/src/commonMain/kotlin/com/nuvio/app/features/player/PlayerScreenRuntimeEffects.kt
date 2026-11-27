@@ -32,6 +32,7 @@ import com.nuvio.app.features.player.skip.SkipIntervalLookup
 import com.nuvio.app.features.player.skip.autoSkipKey
 import com.nuvio.app.features.player.skip.autoSkipKeysCompletedBy
 import com.nuvio.app.features.player.skip.resolveSkipIntervalLookup
+import com.nuvio.app.features.player.skip.resolveSkipIntervals
 import com.nuvio.app.features.player.skip.shouldAutoSkip
 import com.nuvio.app.features.player.skip.internalSkipAction
 import com.nuvio.app.features.player.skip.intervalsAtSeekPositions
@@ -49,11 +50,8 @@ import com.nuvio.app.features.watching.application.WatchingState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
-
-private const val SKIP_INTERVAL_RESOLVE_TIMEOUT_MS = 4_000L
 
 /**
  * Coarse view of the playback snapshot. The engine publishes a snapshot every 250ms, while the
@@ -688,7 +686,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         if (isNetworkOffline()) return@LaunchedEffect
 
         launch {
-            val intervals = withTimeoutOrNull(SKIP_INTERVAL_RESOLVE_TIMEOUT_MS) {
+            val intervals = resolveSkipIntervals {
                 val imdbFromContent = parentMetaId.takeIf { it.startsWith("tt") }
                     ?: (metaUiState.meta ?: playerMeta)
                         ?.takeIf { it.id == parentMetaId }

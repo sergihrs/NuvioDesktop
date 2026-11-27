@@ -1,5 +1,7 @@
 package com.nuvio.app.features.player.skip
 
+import kotlinx.coroutines.withTimeoutOrNull
+
 internal sealed interface SkipIntervalLookup {
     data class Imdb(val imdbId: String, val season: Int, val episode: Int) : SkipIntervalLookup
     data class Mal(val malId: String, val episode: Int) : SkipIntervalLookup
@@ -42,3 +44,20 @@ internal fun resolveSkipIntervalLookup(
         else -> null
     }
 }
+
+/**
+ * The skip intervals [lookup] finds, or null when no try answers in time. Each try that times out is followed by one
+ * with twice the time: a slow connection (cold, or busy with a torrent) would otherwise leave the whole episode without
+ * skip data, and so without the next-episode card at the outro.
+ */
+internal suspend fun resolveSkipIntervals(lookup: suspend () -> List<SkipInterval>): List<SkipInterval>? {
+    var timeoutMs = FIRST_TRY_TIMEOUT_MS
+    repeat(TRIES) {
+        withTimeoutOrNull(timeoutMs) { lookup() }?.let { return it }
+        timeoutMs *= 2
+    }
+    return null
+}
+
+private const val FIRST_TRY_TIMEOUT_MS = 4_000L
+private const val TRIES = 3
