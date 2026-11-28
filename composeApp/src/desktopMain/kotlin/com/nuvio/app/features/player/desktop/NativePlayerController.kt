@@ -29,6 +29,7 @@ import com.nuvio.app.features.player.SubtitleColorSwatches
 import com.nuvio.app.features.player.SubtitleOutlineColorSwatches
 import com.nuvio.app.features.player.SubtitleStyleState
 import com.nuvio.app.features.player.SubtitleTrack
+import com.nuvio.app.features.player.appLoadingScreenCoversPlayerSurface
 import com.nuvio.app.features.player.inferForcedSubtitleTrack
 import com.nuvio.app.features.player.toStorageHexString
 import kotlinx.serialization.Serializable
@@ -1552,6 +1553,8 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
         appendJsonField("showParentalGuide", showParentalGuide)
         append(',')
         appendJsonField("showOpeningOverlay", showOpeningOverlay)
+        append(',')
+        appendJsonField("openingCoveredByApp", appLoadingScreenCoversPlayerSurface)
         append(',')
         appendJsonField("openingArtwork", openingArtwork.orEmpty())
         append(',')

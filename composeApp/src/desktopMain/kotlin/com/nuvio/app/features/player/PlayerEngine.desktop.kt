@@ -23,9 +23,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -40,6 +46,14 @@ import com.nuvio.app.features.player.desktop.desktopFullscreenChanges
 import com.nuvio.app.features.autosync.DesktopAutoSyncCoordinator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+
+/**
+ * Linux: the native player is a heavyweight X window on top of everything Compose draws, and it is black from its
+ * creation until the controls page reaches mpv (150–200 ms on every link tried, again on every switch between links),
+ * after which the page's own loading screen fades its pictures in at another logo size than the app's (One Piece S1E1,
+ * frames of 2026-11-28). The app's loading screen therefore stays on top until the first frame instead.
+ */
+internal actual val appLoadingScreenCoversPlayerSurface: Boolean = DesktopHostOs.current == DesktopHostOs.LINUX
 
 @Composable
 actual fun PlatformPlayerSurface(
@@ -277,20 +291,25 @@ private fun NativePlayerSurface(
         }
     }
 
+    val hostCoveredByLoadingScreen = appLoadingScreenCoversPlayerSurface && playerControlsState.showOpeningOverlay
+    val latestHostCoveredByLoadingScreen = rememberUpdatedState(hostCoveredByLoadingScreen)
     LaunchedEffect(controller) {
         while (true) {
             if (!controller.isReleasing) onSnapshot(controller.snapshot())
-            delay(250L)
+            // While the loading screen hides the player, the first frame ends it: notice it within a frame or so.
+            delay(if (latestHostCoveredByLoadingScreen.value) 40L else 250L)
         }
     }
 
     val pipChanges by DesktopPlayerPictureInPicture.changes.collectAsState()
     val isInPip = pipChanges >= 0 && DesktopPlayerPictureInPicture.isEnabled
+    var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            .onSizeChanged { surfaceSize = it },
         contentAlignment = Alignment.Center,
     ) {
         // SwingPanel keeps the stable AWT host. PiP moves only the native player
@@ -302,6 +321,10 @@ private fun NativePlayerSurface(
                     Modifier
                         .align(Alignment.BottomEnd)
                         .requiredSize(1.dp)
+                } else if (hostCoveredByLoadingScreen) {
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .showingTopLeftPixelOnly(surfaceSize)
                 } else if (hostFirstPaintComplete.value) {
                     Modifier.fillMaxSize()
                 } else {
@@ -342,6 +365,22 @@ private fun NativePlayerSurface(
         }
     }
 }
+
+/**
+ * Lays the host out at [size] in place but clips it to its top-left pixel. The player keeps the size and position it
+ * plays at, so showing it is only a change of clip, while the app's loading screen drawn underneath stays visible.
+ * Hiding the host instead (isVisible = false) left a hole in the window: a light grey area for 1.3 s (2026-11-28).
+ */
+private fun Modifier.showingTopLeftPixelOnly(size: IntSize): Modifier = this
+    .layout { measurable, _ ->
+        val pixel = measurable.measure(Constraints.fixed(1, 1))
+        layout(1, 1) { pixel.place(0, 0) }
+    }
+    .clipToBounds()
+    .layout { measurable, _ ->
+        val host = measurable.measure(Constraints.fixed(size.width.coerceAtLeast(1), size.height.coerceAtLeast(1)))
+        layout(1, 1) { host.place(0, 0) }
+    }
 
 @Composable
 private fun DesktopStubPlayerSurface(

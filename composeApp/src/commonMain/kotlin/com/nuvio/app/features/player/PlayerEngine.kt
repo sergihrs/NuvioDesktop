@@ -414,6 +414,12 @@ internal fun sanitizePlaybackResponseHeaders(headers: Map<String, String>?): Map
     return sanitized
 }
 
+/**
+ * True where the app's own loading screen ([OpeningOverlay]) stays on top until the video's first frame and the player
+ * surface is kept out of sight until then, instead of the surface drawing its own loading screen.
+ */
+internal expect val appLoadingScreenCoversPlayerSurface: Boolean
+
 @Composable
 expect fun PlatformPlayerSurface(
     sourceUrl: String,

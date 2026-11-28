@@ -106,6 +106,8 @@ private class PlaybackDiagnostics {
     var attempt: Int = 0
 }
 
+internal actual val appLoadingScreenCoversPlayerSurface: Boolean = false
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 actual fun PlatformPlayerSurface(

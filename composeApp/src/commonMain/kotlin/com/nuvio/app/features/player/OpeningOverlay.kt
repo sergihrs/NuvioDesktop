@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
@@ -47,11 +49,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.compose.asPainter
 import com.nuvio.app.core.ui.NuvioBackButton
 import com.nuvio.app.core.ui.nuvioTypeScale
 import com.nuvio.app.core.ui.LocalVerticalBarPadding
 import com.nuvio.app.core.ui.centeredVerticalBarPadding
+import com.nuvio.app.features.tmdb.originalTmdbImageUrl
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_player_close
 import org.jetbrains.compose.resources.stringResource
@@ -94,6 +100,15 @@ internal fun OpeningOverlay(
         val logoHeight = minOf(180.dp, maxHeight * 0.4f)
         val titleFontSize = if (maxWidth < 600.dp) 30.sp else 42.sp
         if (artwork != null) {
+            rememberDecodedArtwork(artwork)?.let { decoded ->
+                Image(
+                    painter = decoded,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopEnd,
+                )
+            }
             AsyncImage(
                 model = artwork,
                 contentDescription = null,
@@ -270,5 +285,20 @@ internal fun OpeningOverlay(
                 statusContent.placeRelative((constraints.maxWidth - statusContent.width) / 2, statusTop)
             }
         }
+    }
+}
+
+/**
+ * The artwork as a screen before this one already decoded it (the details page asks for the original-size picture,
+ * as an animated-image request on desktop), drawn under the overlay's own request so the first frame already shows it:
+ * that request misses the memory cache and faded the picture in from black over ~200 ms after Play (2026-11-28).
+ */
+@Composable
+private fun rememberDecodedArtwork(artwork: String): Painter? {
+    val context = LocalPlatformContext.current
+    return remember(context, artwork) {
+        val cache = SingletonImageLoader.get(context).memoryCache ?: return@remember null
+        val urls = setOf(artwork, originalTmdbImageUrl(artwork))
+        cache.keys.firstOrNull { key -> key.key in urls }?.let { key -> cache[key] }?.image?.asPainter(context)
     }
 }

@@ -295,6 +295,9 @@ let state = {
   parentalWarnings: [],
   showParentalGuide: false,
   showOpeningOverlay: false,
+  // The app draws the loading screen itself, over this page (Linux): the opening state still holds the chrome and the
+  // buffering status back, but nothing of it is painted.
+  openingCoveredByApp: false,
   openingArtwork: "",
   openingLogo: "",
   openingTitle: "",
@@ -2434,11 +2437,12 @@ const renderOpeningOverlay = suppress => {
   const messageText = String(state.openingMessage || "").trim();
   const showHorizontalProgress = hasProgress && !logoUrl;
 
+  const paintOpening = showOpening && !state.openingCoveredByApp;
   root.classList.toggle("opening-active", showOpening);
-  openingOverlay.classList.toggle("visible", showOpening);
+  openingOverlay.classList.toggle("visible", paintOpening);
   openingOverlay.classList.toggle("has-artwork", Boolean(artworkUrl));
   openingOverlay.classList.toggle("has-progress", hasProgress);
-  openingOverlay.setAttribute("aria-hidden", showOpening ? "false" : "true");
+  openingOverlay.setAttribute("aria-hidden", paintOpening ? "false" : "true");
   openingBackButton.setAttribute("aria-label", state.closeLabel || "Close player");
   syncFullscreenButtons();
 
@@ -2448,7 +2452,7 @@ const renderOpeningOverlay = suppress => {
   openingTitle.textContent = titleText;
   openingTitle.hidden = Boolean(logoUrl || !titleText);
   openingSpinner.hidden = Boolean(logoUrl || titleText);
-  openingLoadingIndicator.setActive(showOpening && !openingSpinner.hidden);
+  openingLoadingIndicator.setActive(paintOpening && !openingSpinner.hidden);
 
   openingMessage.textContent = messageText;
   openingStatus.hidden = !(messageText || showHorizontalProgress);

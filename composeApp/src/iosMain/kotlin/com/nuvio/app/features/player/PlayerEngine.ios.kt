@@ -39,6 +39,8 @@ import org.jetbrains.compose.resources.stringResource
 
 private const val TAG = "NuvioiOSPlayer"
 
+internal actual val appLoadingScreenCoversPlayerSurface: Boolean = false
+
 @OptIn(ExperimentalForeignApi::class)
 @Composable
 actual fun PlatformPlayerSurface(
