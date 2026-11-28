@@ -82,6 +82,17 @@ class ReleaseTitleCheckTest {
     }
 
     @Test
+    fun aFirstSeasonEpisodeNamedWithAnotherYearThanTheShowsIsAYearDoubt() {
+        // "One Piece" (1999) S01E01, 2026-11-28: the live-action remake's first episode is listed for it.
+        val check = ReleaseTitleCheck(ExpectedRelease("One Piece", year = 1999, season = 1, episode = 1), emptyList())
+
+        assertEquals(Doubt.YEAR, check.doubt(stream("ONE PIECE 2023 S01E01 ROMANCE DAWN 1080p NF WEB-DL H 264-FLUX")))
+        val season = stream("One Piece (1999-2000) s01e01-15 [1080p]", "One Piece (1999) s01e01.mkv")
+        assertEquals(null, check.doubt(season))
+        assertEquals(null, check.doubt(stream("[Anime Time] One Piece (0001-1071) [1080p]", "One Piece - 0001.mkv")))
+    }
+
+    @Test
     fun aFileNamedForAnotherEpisodeOrAnExtraIsDoubtful() {
         val expected = ExpectedRelease("Chainsaw Man", season = 1, episode = 6)
         val other = stream("Chainsaw.Man.S01.1080p.BluRay-AAA", "Chainsaw.Man.S01E07.1080p.mkv")

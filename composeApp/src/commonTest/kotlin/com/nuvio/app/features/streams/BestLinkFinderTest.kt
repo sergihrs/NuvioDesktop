@@ -280,11 +280,30 @@ class BestLinkFinderTest {
     }
 
     @Test
-    fun theRankingsPickOf1080pComesOnceWhenItIsAlsoTheMostSeeded() {
+    fun theRankingsPickOf1080pComesOnceWhenItIsAlsoTheMostSeededAndTheNextLinkBacksItUp() {
         val hd = torrent("Movie.2024.1080p.WEB-DL.x265-AAA", seeders = 400, gigabytes = 2.0)
         val other = torrent("Movie.2024.1080p.WEB-DL.x265-BBB", seeders = 300, gigabytes = 2.5)
 
-        assertEquals(listOf(hd), bestLinkQueue(listOf(hd, other), 100, null, memory()).map { it.stream })
+        assertEquals(listOf(hd, other), bestLinkQueue(listOf(hd, other), 100, null, memory()).map { it.stream })
+    }
+
+    @Test
+    fun withFewerThanFiveTorrentsPickedTheNext1080pAnd720pLinksMakeUpFiveButNo4k() {
+        // "One Piece" S01E01, 2026-11-28: the 1080p pick was also the most seeded, so one link was tried of 156.
+        val batch = torrent("One Piece (0001-1071) [1080p][HEVC x265]", seeders = 160, gigabytes = 0.45)
+        val sameBatchOtherFile = batch.copy(fileIdx = 7)
+        val hd = (1..5).map { torrent("One.Piece.001.1080p.WEB.x264-G$it", seeders = 60 - it, gigabytes = 0.5) }
+        val sd = torrent("One.Piece.001.720p.WEB.x264-SD", seeders = 90, gigabytes = 0.3)
+        val uhd = (1..3).map { torrent("One.Piece.001.2160p.WEB.x265-U$it", seeders = 900, gigabytes = 3.0 + it) }
+
+        val queue = bestLinkQueue(listOf(batch, sameBatchOtherFile, sd) + hd + uhd, 24, null, memory())
+
+        assertEquals(
+            listOf(uhd[0], uhd[1], batch, sd, hd[0]).map { it.p2pInfoHash },
+            queue.map { it.infoHash },
+        )
+        val onlyHd = bestLinkQueue(listOf(batch, sameBatchOtherFile) + hd, 24, null, memory())
+        assertEquals(listOf(batch, hd[0], hd[1], hd[2], hd[3]).map { it.p2pInfoHash }, onlyHd.map { it.infoHash })
     }
 
     @Test
@@ -328,11 +347,11 @@ class BestLinkFinderTest {
     }
 
     @Test
-    fun unknownResolutionIsTriedOnlyWhenNothingElseIs() {
+    fun unknownResolutionIsTriedOnlyAfterEveryOtherLink() {
         val hd = torrent("Show.S01E01.720p.HDTV.x264-AAA", seeders = 40, gigabytes = 0.7)
         val unknown = torrent("Show.S01E01.HDTV.x264-BBB", seeders = 30, gigabytes = 0.4)
 
-        assertEquals(listOf(hd), bestLinkQueue(listOf(unknown, hd), 42, null, memory()).map { it.stream })
+        assertEquals(listOf(hd, unknown), bestLinkQueue(listOf(unknown, hd), 42, null, memory()).map { it.stream })
         val alone = bestLinkQueue(listOf(unknown), 42, null, memory())
         assertEquals(listOf(DebridStreamResolution.UNKNOWN), alone.map { it.resolution })
     }
@@ -355,7 +374,7 @@ class BestLinkFinderTest {
         // Piece's S02E05 and played second, before the 1080p links.
         val queue = bestLinkQueue(arcaneS02E05, 43, arcaneS02E05Release, memory())
 
-        assertEquals(listOf(TheBlackKing4k, Flux1080p), queue.map { it.infoHash })
+        assertEquals(listOf(TheBlackKing4k, Flux1080p, SuccessfulCrab1080p), queue.map { it.infoHash })
     }
 
     @Test
@@ -363,7 +382,7 @@ class BestLinkFinderTest {
         // The reuse-last-link entry the user's S02E05 left behind.
         val queue = bestLinkQueue(arcaneS02E05, 43, arcaneS02E05Release, memory(), first = OnePiece4k)
 
-        assertEquals(listOf(TheBlackKing4k, Flux1080p), queue.map { it.infoHash })
+        assertEquals(listOf(TheBlackKing4k, Flux1080p, SuccessfulCrab1080p), queue.map { it.infoHash })
         // A remembered link whose name fits still leads.
         assertEquals(
             listOf(Flux1080p, TheBlackKing4k, SuccessfulCrab1080p),

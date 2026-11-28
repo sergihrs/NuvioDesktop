@@ -287,14 +287,17 @@ internal suspend fun findBestLink(
 
 /**
  * The links to try, in order: up to two 2160p links by listed seeders, then up to two 1080p (the ranking's pick and
- * the most seeded one), then one 720p; the other resolutions only when none of those is left. [first] (a remembered
- * pack or link) leads when it is listed and would be tried at all; torrents found dead a short while ago are left out.
+ * the most seeded one), then one 720p; the other resolutions only when none of those is left. With fewer than
+ * [MinLinks] torrents in that, the next 1080p, 720p and other links make up the rest (see [withBackups]). Each torrent
+ * is tried once. [first] (a remembered pack or link) leads when it is listed and would be tried at all; torrents found
+ * dead a short while ago are left out.
  *
  * Links whose name points at something else (see [ReleaseTitleCheck]) are never played without the user picking them:
  * in "Arcane" S02E05 (2026-11-27) one named "Arcane S02" holds One Piece's S02E05, and as the second 4K link it played
- * before every 1080p one. Only a movie named with another year comes after all the others, in the same order: the
- * right film is likelier at a lower resolution than under another year, a remake's ("Pulse" 2001 against Cinemeta's
- * 2005 is the film; "Dune" 1984 in "Dune" 2021 is not).
+ * before every 1080p one. Only a movie or first-season episode named with another year comes after all the others, in
+ * the same order: the right film is likelier at a lower resolution than under another year, a remake's ("Pulse" 2001
+ * against Cinemeta's 2005 is the film; "Dune" 1984 in "Dune" 2021 is not, nor "ONE PIECE 2023 S01E01" in the 1999
+ * anime).
  *
  * A 2160p link is tried only when its list entry shows real 4K (see [RankedStream.fakeUhd]) and it lists at least
  * [UhdSeedersPerMbps] seeders per Mbit/s of its bitrate. Replayed on the 72 titles, that picked real 4K for 18, a
@@ -318,8 +321,11 @@ internal fun bestLinkQueue(
     fun with(doubt: Doubt?) = tried.mapValues { (_, streams) -> streams.filter { it.doubt == doubt } }
     val trusted = with(doubt = null)
     val lead = first?.let { hash -> trusted.values.flatten().firstOrNull { it.stream.p2pInfoHash == hash } }
-    val queue = byTiers(trusted.mapValues { (_, streams) -> streams.filter { it !== lead } }) + byTiers(with(Doubt.YEAR))
-    return (listOfNotNull(lead) + queue).map { candidate ->
+    val others = byTiers(trusted.mapValues { (_, streams) -> streams.filter { it !== lead } })
+    val fitting = withBackups(listOfNotNull(lead) + others, trusted)
+    val anotherYear = with(Doubt.YEAR)
+    val year = withBackups(byTiers(anotherYear), anotherYear)
+    return (fitting + year).distinctBy { it.stream.p2pInfoHash }.map { candidate ->
         LinkProbeTarget(
             stream = candidate.stream,
             infoHash = candidate.stream.p2pInfoHash.orEmpty(),
@@ -330,15 +336,33 @@ internal fun bestLinkQueue(
     }
 }
 
+/**
+ * [picks], one link per torrent, and when that is under [MinLinks], the next links of [byResolution]'s 1080p, 720p and
+ * then other rankings (never more 2160p ones) up to it. "One Piece" S01E01 (2026-11-28) listed 156 fitting 1080p
+ * links, and the ranking's pick was also the most seeded: one link was tried, a 1071-episode batch whose 160 listed
+ * seeders sent 144 kbit/s of the 2560 it needed, and after 15 s playback ended on "Sources too slow to play".
+ */
+private fun withBackups(
+    picks: List<RankedStream>,
+    byResolution: Map<DebridStreamResolution, List<RankedStream>>,
+): List<RankedStream> {
+    val distinctPicks = picks.distinctBy { it.stream.p2pInfoHash }
+    val backups = byResolution.keys
+        .filter { it != DebridStreamResolution.P2160 }
+        .sortedWith(compareBy<DebridStreamResolution> { it !in Tiers }.thenByDescending { it.value })
+        .flatMap { byResolution.getValue(it) }
+    return (distinctPicks + backups).distinctBy { it.stream.p2pInfoHash }.take(maxOf(distinctPicks.size, MinLinks))
+}
+
+// Links tried before giving up, when the list has them: at 15 s a try, 75 s before the best one tried buffers.
+private const val MinLinks = 5
+
 /** The links of [byResolution] [bestLinkQueue] tries, in its order. */
 private fun byTiers(byResolution: Map<DebridStreamResolution, List<RankedStream>>): List<RankedStream> = buildList {
     fun of(resolution: DebridStreamResolution) = byResolution[resolution].orEmpty()
     addAll(of(DebridStreamResolution.P2160).sortedByDescending { it.seeders }.take(2))
-    of(DebridStreamResolution.P1080).let { hd ->
-        listOfNotNull(hd.firstOrNull(), hd.maxByOrNull { it.seeders })
-            .distinct()
-            .forEach(::add)
-    }
+    val hd = of(DebridStreamResolution.P1080)
+    addAll(listOfNotNull(hd.firstOrNull(), hd.maxByOrNull { it.seeders }))
     addAll(of(DebridStreamResolution.P720).take(1))
     if (isEmpty()) {
         byResolution.keys.filter { it !in Tiers }.sortedByDescending { it.value }.forEach { resolution ->

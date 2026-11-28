@@ -7,7 +7,8 @@ package com.nuvio.app.features.streams
 internal data class ExpectedRelease(
     val title: String,
     val originalTitle: String? = null,
-    // A movie's release year; a show's is left out, since its releases name the year of a season or none.
+    // A movie's release year, or a show's first year for its first season; left out for the later seasons, since their
+    // releases name the year of their own season or none.
     val year: Int? = null,
     val season: Int? = null,
     val episode: Int? = null,
@@ -134,7 +135,7 @@ internal class ReleaseTitleCheck(private val expected: ExpectedRelease, streams:
         return null
     }
 
-    /** A movie name whose first year after the title is another one than [ExpectedRelease.year], a year either side. */
+    /** A name whose first year after the title is another one than [ExpectedRelease.year], a year either side. */
     private fun namesAnotherYear(tokens: List<String>, titleAt: Int): Boolean {
         val year = expected.year ?: return false
         val named = tokens.drop(titleAt).firstNotNullOfOrNull { token -> token.takeIf(::isYear)?.toInt() } ?: return false

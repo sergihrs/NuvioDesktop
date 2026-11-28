@@ -842,8 +842,11 @@ internal fun StreamDestination(
         ExpectedRelease(
             title = meta?.name ?: launch.title,
             originalTitle = meta?.originalTitle,
-            // A show's year is its first season's; its releases name their own season's year or none.
-            year = meta?.releaseInfo?.take(4)?.toIntOrNull()?.takeIf { launch.seasonNumber == null },
+            // A show's year is its first season's; its releases name their own season's year or none. So only a movie's
+            // and a first season's releases are told by it: "ONE PIECE 2023 S01E01" (the live-action remake) is listed
+            // for the 1999 anime's first episode.
+            year = meta?.releaseInfo?.take(4)?.toIntOrNull()
+                ?.takeIf { launch.seasonNumber == null || launch.seasonNumber == 1 },
             season = launch.seasonNumber,
             episode = launch.episodeNumber,
         )
