@@ -1584,6 +1584,7 @@ button:disabled {
 
 .opening-status span {
   max-width: min(84vw, 620px);
+  white-space: pre-line;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;

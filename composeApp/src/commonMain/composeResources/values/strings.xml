@@ -1857,7 +1857,8 @@
     <string name="streams_best_link_left">%1$s left</string>
     <string name="streams_best_link_play_now">Play now</string>
     <string name="streams_best_link_preparing">Finding the next episode's link…</string>
-    <string name="player_link_try">Link %1$d of %2$d · %3$s</string>
+    <string name="player_link_try">Link %1$d of %2$d · %3$s · %4$s</string>
+    <string name="player_link_speed">%1$s of %2$s needed</string>
     <string name="streams_refresh">Refresh streams</string>
     <string name="streams_resume_from_percent">Resume from %1$d%</string>
     <string name="streams_resume_from_time">Resume from %1$s</string>

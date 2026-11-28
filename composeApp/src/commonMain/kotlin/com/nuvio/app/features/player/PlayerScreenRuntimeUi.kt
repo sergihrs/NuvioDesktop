@@ -111,6 +111,12 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
     }
     val p2pDownloadSpeed = p2pStats?.let { formatP2pSpeed(it.downloadSpeed) }
     val p2pLoadingBytes = p2pStats?.let { maxOf(it.downloadedBytes, it.deliveredBytes) } ?: 0L
+    // While a link is tried, its speed reads against the speed it needs.
+    val linkNeededSpeed = linkTryNeededSpeed()
+    val p2pLoadingSpeed = (p2pStats?.downloadSpeed ?: p2pConnecting?.downloadSpeed)?.let { bytesPerSecond ->
+        val speed = formatP2pSpeed(bytesPerSecond)
+        linkNeededSpeed?.let { needed -> stringResource(Res.string.player_link_speed, speed, needed) } ?: speed
+    }
     val connectingPeerInfo = p2pConnecting?.let { state ->
         org.jetbrains.compose.resources.stringResource(
             nuvio.composeapp.generated.resources.Res.string.player_torrent_peer_info,
@@ -128,7 +134,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
                     nuvio.composeapp.generated.resources.Res.string.player_torrent_connecting_status,
                     p2pConnectingPhaseLabel(p2pConnecting.phase),
                     connectingPeerInfo.orEmpty(),
-                    formatP2pSpeed(p2pConnecting.downloadSpeed),
+                    p2pLoadingSpeed.orEmpty(),
                 )
             }
         }
@@ -140,7 +146,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
                     nuvio.composeapp.generated.resources.Res.string.player_torrent_loading_status,
                     formatP2pMegabytes(p2pLoadingBytes),
                     p2pPeerInfo.orEmpty(),
-                    p2pDownloadSpeed.orEmpty(),
+                    p2pLoadingSpeed.orEmpty(),
                 )
             }
         }
@@ -148,12 +154,12 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
             nuvio.composeapp.generated.resources.Res.string.player_torrent_starting_engine,
         )
     }
-    // The link being tried leads the line; a link buffering replaces it.
+    // The link being tried is the first line, its torrent stats the second; a link buffering replaces both.
     val linkTryStatus = linkTryStatus()
     val linkBufferProgress = linkTries?.bufferProgress
     val p2pInitialLoadingMessage = when {
         linkBufferProgress != null -> linkTryStatus
-        linkTryStatus != null -> listOfNotNull(linkTryStatus, p2pStatsMessage).joinToString(" · ")
+        linkTryStatus != null -> listOfNotNull(linkTryStatus, p2pStatsMessage).joinToString("\n")
         else -> p2pStatsMessage
     }
     val bufferedAheadMs = (playbackSnapshot.bufferedPositionMs - playbackSnapshot.positionMs)

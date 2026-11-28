@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.p2p.P2pStreamingEngine
 import com.nuvio.app.features.p2p.P2pStreamingState
+import com.nuvio.app.features.p2p.formatP2pSpeed
 import com.nuvio.app.features.streams.BufferProgress
 import com.nuvio.app.features.streams.LinkProbe
 import com.nuvio.app.features.streams.LinkProbeSample
@@ -224,14 +225,32 @@ private suspend fun PlayerScreenRuntime.failLinkTries(reason: StringResource) {
     linkTries = null
 }
 
-/** Which link is being tried, or how far the one buffering is, in a few words; none with a single link. */
+/** Which link is being tried (its place, resolution and file name), or how far the one buffering is. */
 @Composable
 internal fun PlayerScreenRuntime.linkTryStatus(): String? {
     val tries = linkTries ?: return null
     tries.bufferProgress?.let { return linkBufferingStatus(it) }
-    if (tries.queue.size < 2 || tries.buffering != null) return null
-    return stringResource(Res.string.player_link_try, tries.index + 1, tries.queue.size, tries.current.resolution.label)
+    if (tries.buffering != null) return null
+    val target = tries.current
+    val name = (target.stream.behaviorHints.filename ?: target.stream.title?.lineSequence()?.firstOrNull()).orEmpty()
+    return stringResource(
+        Res.string.player_link_try,
+        tries.index + 1,
+        tries.queue.size,
+        target.resolution.label,
+        if (name.length > MaxNameChars) name.take(MaxNameChars - 1) + "…" else name,
+    )
 }
+
+/** The speed the link being tried needs to keep up, as the loading line shows speeds; null when none is tried. */
+internal fun PlayerScreenRuntime.linkTryNeededSpeed(): String? = linkTries
+    ?.takeIf { it.buffering == null }
+    ?.current
+    ?.let { formatP2pSpeed((it.neededBitsPerSecond / 8).toLong()) }
+
+// Keeps the link's line to one line of the loading screen (620 px of 13 px text on desktop), so its torrent stats stay
+// on the second.
+private const val MaxNameChars = 52
 
 private val Ready = LinkProbeSample(0, 0, 0)
 
