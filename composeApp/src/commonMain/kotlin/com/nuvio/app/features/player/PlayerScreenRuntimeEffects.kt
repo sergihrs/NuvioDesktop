@@ -662,9 +662,10 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         playerSettingsUiState.skipIntroEnabled,
         networkCondition,
     ) {
-        skipIntervals = emptyList()
         apiSkipIntervals = emptyList()
-        clearChapterSkipState()
+        // The file's chapter segments stay: a new lookup (the network back, the setting on again) does not change
+        // the file, and a new source clears them (clearChapterSkipState).
+        skipIntervals = if (playerSettingsUiState.skipIntroEnabled) chapterSkipIntervals else emptyList()
         autoSkippedIntervals.clear()
         lastManualSkipSeekPositions = null
         activeSkipInterval = null

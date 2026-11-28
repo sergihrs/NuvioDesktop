@@ -73,10 +73,15 @@ internal fun PlayerScreenRuntime.recomputeChapterSkipIntervalsIfNeeded() {
     tryComputeChapterSkipIntervals()
 }
 
+/**
+ * Forgets the file's chapters when its source changes, and their segments in the merged list, so
+ * a file without chapters does not keep the last one's.
+ */
 internal fun PlayerScreenRuntime.clearChapterSkipState() {
     skipDetectionChapters = emptyList()
     chapterSkipIntervals = emptyList()
     skipChaptersComputedForDuration = 0L
+    recomputeMergedSkipIntervals()
 }
 
 /** Recompute the merged skipIntervals from chapters (priority) + API (gap-fill). */
