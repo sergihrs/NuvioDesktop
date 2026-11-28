@@ -14,13 +14,19 @@ internal data class ExpectedRelease(
 )
 
 /**
+ * What a doubtful name points at: the same title named with another year (a remake, or a catalogue's year off by more
+ * than one), or something else (another title, episode or language, or an extra).
+ */
+internal enum class Doubt { YEAR, OTHER }
+
+/**
  * Tells streams whose names point at something else than [expected]: a file named for another title (a wrong file
  * inside the right pack, as "One.Piece.(2023).S02E01" listed for Arcane S02E01), a movie named with another year (a
  * remake or a sequel), a file named for another episode, an extra (a creditless ending, a music video), or a title in
  * another language than the original's: a dubbed release. A name that can't tell (no title in it, another script) is
  * no doubt; neither is a romanised original title the list names next to [expected]'s when the original is in
- * another script ("Kimi no Na wa" for "君の名は。"). A doubt ranks a stream down in the list and keeps it out of the
- * links played without a pick (see [bestLinkQueue]).
+ * another script ("Kimi no Na wa" for "君の名は。"). A doubt ranks a stream down in the list; see [bestLinkQueue] for the
+ * links played without a pick.
  */
 internal class ReleaseTitleCheck(private val expected: ExpectedRelease, streams: List<StreamItem>) {
     // The whole title, and for one with a subtitle ("Dune: Part Two") also its main title, which a movie's year then
@@ -48,22 +54,34 @@ internal class ReleaseTitleCheck(private val expected: ExpectedRelease, streams:
     private val aliasWords = aliases.flatten().toSet()
     private val aliasCompacts = aliases.map { it.joinToString("") }
 
-    fun isDoubtful(stream: StreamItem): Boolean {
+    /** Why [stream]'s name points at something else than [expected], or null when it doesn't. */
+    fun doubt(stream: StreamItem): Doubt? {
         val filename = stream.behaviorHints.filename
-        if (filename != null && (namesAnotherEpisode(filename) || extrasRegex.containsMatchIn(filename))) return true
+        if (filename != null && (namesAnotherEpisode(filename) || extrasRegex.containsMatchIn(filename))) {
+            return Doubt.OTHER
+        }
         // The file is what plays: a file named for another title is doubtful whatever its torrent is called.
-        val fileVerdict = filename?.let(::verdict)
-        if (fileVerdict != null && fileVerdict != Verdict.UNKNOWN) return fileVerdict == Verdict.OTHER
+        when (filename?.let(::verdict)) {
+            Verdict.SAME -> return null
+            Verdict.ANOTHER_YEAR -> return Doubt.YEAR
+            Verdict.OTHER -> return Doubt.OTHER
+            Verdict.UNKNOWN, null -> Unit
+        }
         val verdicts = stream.releaseNames().filter { it != filename }.map(::verdict)
-        return verdicts.none { it == Verdict.SAME } && verdicts.any { it == Verdict.OTHER }
+        return when {
+            Verdict.SAME in verdicts -> null
+            Verdict.OTHER in verdicts -> Doubt.OTHER
+            Verdict.ANOTHER_YEAR in verdicts -> Doubt.YEAR
+            else -> null
+        }
     }
 
-    private enum class Verdict { SAME, OTHER, UNKNOWN }
+    private enum class Verdict { SAME, ANOTHER_YEAR, OTHER, UNKNOWN }
 
     private fun verdict(name: String): Verdict {
         val tokens = nameTokens(name)
         val at = matchAt(tokens)
-        if (at != null) return if (namesAnotherYear(tokens, at)) Verdict.OTHER else Verdict.SAME
+        if (at != null) return if (namesAnotherYear(tokens, at)) Verdict.ANOTHER_YEAR else Verdict.SAME
         val part = titlePart(name)
         return when {
             part.isEmpty() || !part.all(::isLatin) -> Verdict.UNKNOWN

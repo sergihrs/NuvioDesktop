@@ -393,6 +393,25 @@ class BestLinkFinderTest {
     }
 
     @Test
+    fun aMovieNamedWithAnotherYearIsTriedOnlyAfterEveryLinkWhoseNameFits() {
+        val release = ExpectedRelease("Pulse", year = 2005)
+        val anotherYear4k = torrent("Pulse.2001.2160p.BluRay.x265-AAA", seeders = 400, gigabytes = 20.0)
+        val fits1080p = torrent("Pulse.2005.1080p.BluRay.x264-BBB", seeders = 100, gigabytes = 2.0)
+        val anotherTitle = torrent("Kairo.2001.1080p.BluRay.x264-CCC", seeders = 300, gigabytes = 2.0)
+        val streams = listOf(anotherYear4k, fits1080p, anotherTitle)
+
+        // Last even when remembered; alone, it is still played without a pick.
+        assertEquals(
+            listOf(fits1080p.p2pInfoHash, anotherYear4k.p2pInfoHash),
+            bestLinkQueue(streams, 100, release, memory(), first = anotherYear4k.p2pInfoHash).map { it.infoHash },
+        )
+        assertEquals(
+            listOf(anotherYear4k.p2pInfoHash),
+            bestLinkQueue(listOf(anotherYear4k, anotherTitle), 100, release, memory()).map { it.infoHash },
+        )
+    }
+
+    @Test
     fun aRememberedLinkLeadsWhenListedAndOtherwiseTheQueueIsAsUsual() {
         val uhd = torrent("Show.S01E02.2160p.WEB-DL.x265-AAA", seeders = 300, gigabytes = 4.0)
         val pack = torrent("Show.S01.1080p.WEB-DL.x265-BBB", seeders = 50, gigabytes = 1.0)

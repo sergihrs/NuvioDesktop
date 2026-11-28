@@ -91,7 +91,7 @@ private fun ranking(
                 stream = stream,
                 facts = facts.getValue(stream),
                 runtimeMinutes = runtimeMinutes,
-                doubtful = titleCheck?.isDoubtful(stream) == true,
+                doubt = titleCheck?.doubt(stream),
                 bigPieces = stream.p2pInfoHash?.let(pieceBytes)?.let { it >= BigPieceBytes } == true,
             )
         }
@@ -161,16 +161,18 @@ internal class RankedStream private constructor(
     val size: Long,
     val bitsPerSecond: Double,
     val bloated: Boolean,
-    val doubtful: Boolean,
+    val doubt: Doubt?,
     val bigPieces: Boolean,
     val fakeUhd: Boolean,
 ) {
+    val doubtful: Boolean get() = doubt != null
+
     companion object {
         fun of(
             stream: StreamItem,
             facts: DebridStreamFacts,
             runtimeMinutes: Int,
-            doubtful: Boolean,
+            doubt: Doubt?,
             bigPieces: Boolean,
         ): RankedStream? {
             val seeders = stream.statedSeeders() ?: return null
@@ -188,7 +190,7 @@ internal class RankedStream private constructor(
                 size,
                 bitsPerSecond,
                 bloated = h264Equivalent > remux,
-                doubtful = doubtful,
+                doubt = doubt,
                 bigPieces = bigPieces,
                 fakeUhd = facts.resolution == DebridStreamResolution.P2160 && (
                     DebridStreamVisualTag.AI in facts.visualTags ||

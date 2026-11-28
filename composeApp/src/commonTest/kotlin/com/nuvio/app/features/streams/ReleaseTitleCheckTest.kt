@@ -69,6 +69,16 @@ class ReleaseTitleCheckTest {
         val oneYearOff = stream("Dune.Part.Two.2023.1080p.WEB-DL.x265-CCC")
 
         assertEquals(listOf(true, false, false), doubts(expected, first, sequel, oneYearOff))
+        assertEquals(Doubt.YEAR, ReleaseTitleCheck(expected, emptyList()).doubt(first))
+    }
+
+    @Test
+    fun onlyTheSameTitleWithAnotherYearIsAYearDoubt() {
+        val check = ReleaseTitleCheck(ExpectedRelease("Pulse", year = 2005), emptyList())
+
+        assertEquals(Doubt.YEAR, check.doubt(stream("Pulse.2001.1080p.BluRay.x264-AAA")))
+        assertEquals(Doubt.OTHER, check.doubt(stream("Kairo.2001.1080p.BluRay.x264-BBB")))
+        assertEquals(null, check.doubt(stream("Pulse.2005.1080p.BluRay.x264-CCC")))
     }
 
     @Test
@@ -93,7 +103,7 @@ class ReleaseTitleCheckTest {
 
     private fun doubts(expected: ExpectedRelease, vararg streams: StreamItem): List<Boolean> {
         val check = ReleaseTitleCheck(expected, streams.toList())
-        return streams.map(check::isDoubtful)
+        return streams.map { check.doubt(it) != null }
     }
 
     private fun stream(torrent: String, file: String = "$torrent.mkv") = StreamItem(

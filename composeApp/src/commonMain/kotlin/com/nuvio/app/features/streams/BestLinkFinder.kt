@@ -287,11 +287,14 @@ internal suspend fun findBestLink(
 
 /**
  * The links to try, in order: up to two 2160p links by listed seeders, then up to two 1080p (the ranking's pick and
- * the most seeded one), then one 720p; the other resolutions only when none of those is left. Links whose name points
- * at something else (see [ReleaseTitleCheck]) and torrents found dead a short while ago are left out, and [first] (a
- * remembered pack or link) leads when it is listed and would be tried at all. A doubtful link is never played without
- * the user picking it: in "Arcane" S02E05 (2026-11-27) one named "Arcane S02" holds One Piece's S02E05, and as the
- * second 4K link it played before every 1080p one.
+ * the most seeded one), then one 720p; the other resolutions only when none of those is left. [first] (a remembered
+ * pack or link) leads when it is listed and would be tried at all; torrents found dead a short while ago are left out.
+ *
+ * Links whose name points at something else (see [ReleaseTitleCheck]) are never played without the user picking them:
+ * in "Arcane" S02E05 (2026-11-27) one named "Arcane S02" holds One Piece's S02E05, and as the second 4K link it played
+ * before every 1080p one. Only a movie named with another year comes after all the others, in the same order: the
+ * right film is likelier at a lower resolution than under another year, a remake's ("Pulse" 2001 against Cinemeta's
+ * 2005 is the film; "Dune" 1984 in "Dune" 2021 is not).
  *
  * A 2160p link is tried only when its list entry shows real 4K (see [RankedStream.fakeUhd]) and it lists at least
  * [UhdSeedersPerMbps] seeders per Mbit/s of its bitrate. Replayed on the 72 titles, that picked real 4K for 18, a
@@ -305,30 +308,17 @@ internal fun bestLinkQueue(
     memory: LinkMemory,
     first: String? = null,
 ): List<LinkProbeTarget> {
-    val ranked = rankStreams(streams, runtimeMinutes, expected, memory::pieceBytes)
-        .mapValues { (_, streams) ->
-            streams.filter { !it.doubtful && it.stream.p2pInfoHash?.let(memory::isDead) == false }
-        }
-    val tried = ranked.mapValues { (resolution, streams) ->
-        if (resolution != DebridStreamResolution.P2160) streams
-        else streams.filter { !it.fakeUhd && it.seeders >= it.bitsPerSecond / 1_000_000 * UhdSeedersPerMbps }
-    }
-    val lead = first?.let { hash -> tried.values.flatten().firstOrNull { it.stream.p2pInfoHash == hash } }
-    fun of(resolution: DebridStreamResolution) = tried[resolution].orEmpty().filter { it !== lead }
-    val queue = buildList {
-        addAll(of(DebridStreamResolution.P2160).sortedByDescending { it.seeders }.take(2))
-        of(DebridStreamResolution.P1080).let { hd ->
-            listOfNotNull(hd.firstOrNull(), hd.maxByOrNull { it.seeders })
-                .distinct()
-                .forEach(::add)
-        }
-        addAll(of(DebridStreamResolution.P720).take(1))
-        if (isEmpty()) {
-            tried.keys.filter { it !in Tiers }.sortedByDescending { it.value }.forEach { resolution ->
-                of(resolution).firstOrNull()?.let(::add)
-            }
+    val tried = rankStreams(streams, runtimeMinutes, expected, memory::pieceBytes).mapValues { (resolution, streams) ->
+        streams.filter { stream ->
+            stream.stream.p2pInfoHash?.let(memory::isDead) == false &&
+                (resolution != DebridStreamResolution.P2160 ||
+                    !stream.fakeUhd && stream.seeders >= stream.bitsPerSecond / 1_000_000 * UhdSeedersPerMbps)
         }
     }
+    fun with(doubt: Doubt?) = tried.mapValues { (_, streams) -> streams.filter { it.doubt == doubt } }
+    val trusted = with(doubt = null)
+    val lead = first?.let { hash -> trusted.values.flatten().firstOrNull { it.stream.p2pInfoHash == hash } }
+    val queue = byTiers(trusted.mapValues { (_, streams) -> streams.filter { it !== lead } }) + byTiers(with(Doubt.YEAR))
     return (listOfNotNull(lead) + queue).map { candidate ->
         LinkProbeTarget(
             stream = candidate.stream,
@@ -337,6 +327,23 @@ internal fun bestLinkQueue(
             sizeBytes = candidate.size,
             neededBitsPerSecond = candidate.bitsPerSecond,
         )
+    }
+}
+
+/** The links of [byResolution] [bestLinkQueue] tries, in its order. */
+private fun byTiers(byResolution: Map<DebridStreamResolution, List<RankedStream>>): List<RankedStream> = buildList {
+    fun of(resolution: DebridStreamResolution) = byResolution[resolution].orEmpty()
+    addAll(of(DebridStreamResolution.P2160).sortedByDescending { it.seeders }.take(2))
+    of(DebridStreamResolution.P1080).let { hd ->
+        listOfNotNull(hd.firstOrNull(), hd.maxByOrNull { it.seeders })
+            .distinct()
+            .forEach(::add)
+    }
+    addAll(of(DebridStreamResolution.P720).take(1))
+    if (isEmpty()) {
+        byResolution.keys.filter { it !in Tiers }.sortedByDescending { it.value }.forEach { resolution ->
+            of(resolution).firstOrNull()?.let(::add)
+        }
     }
 }
 
