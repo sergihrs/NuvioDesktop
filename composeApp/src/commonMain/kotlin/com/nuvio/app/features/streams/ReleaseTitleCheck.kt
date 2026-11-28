@@ -165,7 +165,7 @@ private fun StreamItem.releaseNames(): List<String> =
         }
 
 // The seeders, size and source line of torrent addons.
-private val statsMarkers = listOf("👤", "💾", "⚙")
+internal val statsMarkers = listOf("👤", "💾", "⚙")
 
 private val parenthesisedRegex = Regex("""\([^)]*\)""")
 private val subtitleRegex = Regex(""":| [-–—] """)

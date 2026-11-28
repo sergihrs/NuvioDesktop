@@ -93,6 +93,7 @@ private fun ranking(
                 runtimeMinutes = runtimeMinutes,
                 doubt = titleCheck?.doubt(stream),
                 bigPieces = stream.p2pInfoHash?.let(pieceBytes)?.let { it >= BigPieceBytes } == true,
+                bigPack = expected?.season != null && stream.isBigPack(),
             )
         }
         .filter { it.seeders >= minSeeders }
@@ -121,14 +122,28 @@ private fun upperQuartile(sorted: List<Int>): Double {
 
 /**
  * Smallest first among the streams with at least half the best one's seeders, those with big pieces last among them,
- * then the rest by seeders; bloated ones only after all others, and doubtful ones after those.
+ * then the rest by seeders; bloated ones only after all others, big packs of a show after those, and doubtful ones
+ * last.
  */
 private fun rank(candidates: List<RankedStream>): List<RankedStream> {
     val (doubtful, trusted) = candidates.partition { it.doubtful }
     return rankTrusted(trusted) + rankTrusted(doubtful)
 }
 
+/**
+ * A show's big packs (see [isBigPack]) come after its other streams, whatever their seeders: their pieces are big and
+ * their swarms start late. Of 13 such packs and 13 other streams of the same 9 episode lists, each read two or three
+ * times from the file start (2026-11-28), the packs passed a try within 15 s in 9 of 27 reads (median 7 s), the
+ * others in 17 of 27 (3 s); 9 of the packs had pieces of 8 MiB or more, 2 of the others. "One Piece" S01E01 ranked a
+ * 1071-episode batch first (160 seeders): 1 of 3 reads passed, the season-1 pack now first (45) passed all 3 at 3 s.
+ * Movie collections passed as often as the single films after them (6 and 5 of 6 reads), so they keep their place.
+ */
 private fun rankTrusted(candidates: List<RankedStream>): List<RankedStream> {
+    val (packs, others) = candidates.partition { it.bigPack }
+    return rankUnpacked(others) + rankUnpacked(packs)
+}
+
+private fun rankUnpacked(candidates: List<RankedStream>): List<RankedStream> {
     val (bloated, preferred) = candidates.partition { it.bloated }
     return rankBySize(preferred) + rankBySize(bloated)
 }
@@ -163,6 +178,7 @@ internal class RankedStream private constructor(
     val bloated: Boolean,
     val doubt: Doubt?,
     val bigPieces: Boolean,
+    val bigPack: Boolean,
     val fakeUhd: Boolean,
 ) {
     val doubtful: Boolean get() = doubt != null
@@ -174,6 +190,7 @@ internal class RankedStream private constructor(
             runtimeMinutes: Int,
             doubt: Doubt?,
             bigPieces: Boolean,
+            bigPack: Boolean,
         ): RankedStream? {
             val seeders = stream.statedSeeders() ?: return null
             val size = facts.size ?: stream.statedSize() ?: return null
@@ -192,6 +209,7 @@ internal class RankedStream private constructor(
                 bloated = h264Equivalent > remux,
                 doubt = doubt,
                 bigPieces = bigPieces,
+                bigPack = bigPack,
                 fakeUhd = facts.resolution == DebridStreamResolution.P2160 && (
                     DebridStreamVisualTag.AI in facts.visualTags ||
                         names.any { it.contains("1080p", ignoreCase = true) } ||
