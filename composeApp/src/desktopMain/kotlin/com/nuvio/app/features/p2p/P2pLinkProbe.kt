@@ -167,7 +167,7 @@ internal object P2pLinkProbe {
                         buildP2pMagnetUri(target.infoHash, (P2pStreamingEngine.DEFAULT_TRACKERS + target.stream.p2pTrackers).distinct()),
                     )
                     torrentId = id
-                    val activeStream = activeEngine.prepareStream(id, target.stream.p2pFileIdx, target.stream.behaviorHints.filename)
+                    val activeStream = activeEngine.prepareListedFile(id, target.stream.p2pFileIdx, target.stream.behaviorHints.filename)
                     stream = activeStream
                     episodeFiles = runCatching { episodeFiles(activeEngine.files(id).map { it.index to it.path }) }
                         .getOrDefault(emptyMap())

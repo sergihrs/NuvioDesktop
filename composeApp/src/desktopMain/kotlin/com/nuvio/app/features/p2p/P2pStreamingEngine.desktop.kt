@@ -172,11 +172,7 @@ actual object P2pStreamingEngine {
             logPhase(startedAtMs, phase.get(), "torrent=${diagnosticId(torrentId)} cached=$reusedTorrent")
 
             phase.set("prepare_stream")
-            val stream = resolvedEngine.prepareStream(
-                torrentId = torrentId,
-                fileIndex = request.fileIdx,
-                filenameHint = request.filename,
-            )
+            val stream = resolvedEngine.prepareListedFile(torrentId, request.fileIdx, request.filename)
             preparedStream = stream
             logPhase(
                 startedAtMs,

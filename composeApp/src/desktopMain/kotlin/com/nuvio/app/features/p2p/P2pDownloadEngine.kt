@@ -89,7 +89,7 @@ internal object P2pDownloadEngine {
                     (P2pStreamingEngine.DEFAULT_TRACKERS + request.trackers).distinct(),
                 )
                 val torrentId = activeEngine.addMagnet(magnetUri)
-                val stream = activeEngine.prepareStream(torrentId, request.fileIdx, request.filename)
+                val stream = activeEngine.prepareListedFile(torrentId, request.fileIdx, request.filename)
                 var verifiedBytes = activeEngine.verifiedBytes(stream)
                 onProgress(verifiedBytes, stream.fileSize)
                 while (verifiedBytes < stream.fileSize) {
