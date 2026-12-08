@@ -356,7 +356,7 @@ internal object MetaDetailsParser {
                     proxyHeaders = proxyHeaders,
                 ),
             )
-        }
+        }.filterNot { it.shouldOpenExternally } // Local build: browser links leave the VPN namespace (StreamParser).
     }
 
     private fun JsonObject.objectValue(name: String): JsonObject? =

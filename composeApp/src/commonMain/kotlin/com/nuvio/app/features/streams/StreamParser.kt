@@ -22,6 +22,8 @@ object StreamParser {
     ): List<StreamItem> {
         val root = json.parseToJsonElement(payload).jsonObject
         val streamsArray = root["streams"] as? JsonArray ?: return emptyList()
+        // Local build: Nuvio runs only inside its VPN namespace, but a web link opens in the system browser outside
+        // it, so streams that only open a page (donation, "watch on" sites) are dropped below.
         return streamsArray.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
             val url = obj.string("url")
@@ -63,7 +65,7 @@ object StreamParser {
                     proxyHeaders = proxyHeaders,
                 ),
             )
-        }
+        }.filterNot { it.shouldOpenExternally }
     }
 
     private fun JsonObject.string(name: String): String? =

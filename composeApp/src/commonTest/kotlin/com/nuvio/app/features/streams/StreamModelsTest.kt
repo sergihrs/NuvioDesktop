@@ -284,7 +284,7 @@ class StreamModelsTest {
     }
 
     @Test
-    fun `parser keeps externalUrl as external target instead of playable URL`() {
+    fun `parser drops streams that only open a web page and keeps magnet externalUrl`() {
         val streams = StreamParser.parse(
             payload = """
                 {
@@ -292,19 +292,29 @@ class StreamModelsTest {
                     {
                       "externalUrl": "https://megogo.net/ua/search-extended?query=Barbie",
                       "name": "Watch on Megogo"
+                    },
+                    {
+                      "externalUrl": "https://nuviosports.xyz/donate",
+                      "name": "Support Us"
+                    },
+                    {
+                      "externalUrl": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                      "name": "Torrent"
+                    },
+                    {
+                      "url": "https://cdn.example.com/live.m3u8",
+                      "name": "Live"
                     }
                   ]
                 }
             """.trimIndent(),
-            addonName = "Ukrainian Streams",
-            addonId = "addon.ukrainian.streams",
+            addonName = "Mixed Streams",
+            addonId = "addon.mixed.streams",
         )
 
-        val stream = streams.single()
-        assertNull(stream.playableDirectUrl)
-        assertEquals("https://megogo.net/ua/search-extended?query=Barbie", stream.externalOpenUrl)
-        assertTrue(stream.shouldOpenExternally)
-        assertTrue(stream.isSelectableForPlayback(debridEnabled = false))
+        assertEquals(listOf("Torrent", "Live"), streams.map { it.name })
+        assertTrue(streams.none { it.shouldOpenExternally })
+        assertTrue(streams.first().isTorrentStream)
     }
 
     // -----------------------------------------------------------------------
